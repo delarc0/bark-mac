@@ -7,6 +7,19 @@
         <language>en</language>
 
         <item>
+            <title>Version 1.0.0</title>
+            <sparkle:version>6</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <pubDate>Fri, 04 Dec 2026 16:07:10 +0000</pubDate>
+            <enclosure
+                url="https://github.com/delarc0/bark-mac/releases/download/v1.0.0/Bark-1.0.0.zip"
+                sparkle:edSignature="x09upPQH5PfL44/HRI/QgV/Rq1fAvKGZK7plEa0mEuhv1nXGdJ+GLqbNYpuDrg9RUYRzwhHEDTE59Ij+l4cRBA==" length="29970231"
+                type="application/octet-stream" />
+        </item>
+
+        <item>
             <title>Version 0.2.3</title>
             <sparkle:version>5</sparkle:version>
             <sparkle:shortVersionString>0.2.3</sparkle:shortVersionString>
