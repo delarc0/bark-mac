@@ -195,7 +195,10 @@ final class Dictation {
             if !lossy { onNothingHeard?() }
         } else {
             History.shared.add(result.text)
-            if let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target {
+            // With Bark itself in front (a window, or no window after an alert) only its own text fields take Cmd-V.
+            let pastable = target != ProcessInfo.processInfo.processIdentifier
+                || (NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable == true
+            if let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target, pastable {
                 Paste.paste(result.text)
             } else {
                 Paste.copy(result.text)
