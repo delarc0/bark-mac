@@ -79,6 +79,9 @@ final class NoteLayoutFragment: NSTextLayoutFragment {
             let rect = CGRect(x: center.x - symbol.size.width / 2, y: center.y - symbol.size.height / 2,
                               width: symbol.size.width, height: symbol.size.height)
             context.saveGState()
+            // The text context is flipped and a mask is drawn y-up, so it is flipped back about the rect.
+            context.translateBy(x: 0, y: rect.minY + rect.maxY)
+            context.scaleBy(x: 1, y: -1)
             context.clip(to: rect, mask: mask)
             context.setFillColor(color.cgColor)
             context.fill(rect)
