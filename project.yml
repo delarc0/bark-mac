@@ -75,6 +75,7 @@ targets:
         NSAudioCaptureUsageDescription: "Bark records the other side of a call to transcribe it on this Mac."
         NSHumanReadableCopyright: "© LAB37"
         CFBundleDisplayName: $(PRODUCT_NAME)
+        CFBundleIconFile: Icon
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         SUFeedURL: $(BARK_FEED_URL)
