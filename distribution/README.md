@@ -41,9 +41,11 @@ Verify readiness any time:
 ```
 
 That does, in order: preflight (which also refuses while the app's default
-models still point at the placeholder URL: run
-`BarkKit/scripts/publish-models.sh` and `--apply-urls` first) → bump `MARKETING_VERSION` +
-`CURRENT_PROJECT_VERSION` in `project.yml` → archive Release → export with
+models still point at the placeholder URL or any of their Hugging Face files does
+not answer: run `BarkKit/scripts/publish-models.sh`, `--upload` and `--apply-urls`
+first) → release guard → `swift test` in BarkKit → bump `MARKETING_VERSION` +
+`CURRENT_PROJECT_VERSION` in `project.yml` → archive Release (then restore
+`BarkKit/Package.resolved`, which the archive dirties) → export with
 Developer ID (`ExportOptions.plist`) → notarize (`AC_NOTARY`, waits) → staple →
 verify (codesign strict, hardened-runtime flag, **audio-input entitlement**,
 staple, Gatekeeper) → build + notarize a drag-to-Applications **DMG** →
@@ -58,11 +60,16 @@ apps run from ~/Downloads); the **zip** is what Sparkle pulls for updates
 
 Every run except `--check` first refuses unless the branch is `main`, the tree is
 clean and HEAD equals `origin/main`. Each appcast item carries
-`sparkle:minimumSystemVersion` 26.0, so installs on macOS 14/15 are never offered
-a build that will not launch.
+`sparkle:minimumSystemVersion` 26.0 and `sparkle:hardwareRequirements` arm64, so
+installs on macOS 14/15 or on an Intel Mac are never offered a build that will not
+launch (the Release build is arm64 only).
 
 Without `--publish` it stops after local verification and pushes nothing
 (dry run; reset with `git checkout -- project.yml distribution/appcast.xml`).
+
+If a publish step fails after the "Release X" commit, do not rerun the script: it
+stops at "appcast already has X". It prints the remaining commands with the real
+version and paths instead; paste them from the repo root.
 
 ## Gotchas learned the hard way
 
@@ -84,8 +91,8 @@ Without `--publish` it stops after local verification and pushes nothing
 - Public key is committed in `project.yml` (safe, public by design).
 - Private key is in the login keychain of the release machine. Back it up with:
   ```bash
-  build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x bark-sparkle-private.pem
+  build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/bark-sparkle-private.pem
   ```
-  Store the exported PEM in 1Password. Re-import on a new machine with
+  Export outside the repo, store the PEM in 1Password, then delete the file. Re-import on a new machine with
   `generate_keys -f <file>`. Losing this key means shipped installs can never
   auto-update again (public key is baked into every released binary).

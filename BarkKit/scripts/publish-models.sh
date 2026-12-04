@@ -503,23 +503,14 @@ do_upload() {
     echo "refusing: publishing needs BARK_PUBLISH_GO=1 (Erik's go)" >&2
     exit 1
   fi
-  local cli_auth=() cli_create=() cli_upload=()
-  if command -v hf >/dev/null 2>&1; then
-    cli_auth=(hf auth whoami)
-    cli_create=(hf repos create --public)
-    cli_upload=(hf upload)
-  elif command -v huggingface-cli >/dev/null 2>&1; then
-    cli_auth=(huggingface-cli whoami)
-    cli_create=(huggingface-cli repo create)
-    cli_upload=(huggingface-cli upload)
-  else
+  if ! command -v hf >/dev/null 2>&1; then
     echo "refusing: no hf CLI found (pip install huggingface_hub, then hf auth login)" >&2
     exit 1
   fi
 
   local who
-  if ! who="$("${cli_auth[@]}" 2>&1)"; then
-    echo "refusing: '${cli_auth[*]}' failed; log in first (hf auth login):" >&2
+  if ! who="$(hf auth whoami 2>&1)"; then
+    echo "refusing: 'hf auth whoami' failed; log in first (hf auth login):" >&2
     echo "$who" >&2
     exit 1
   fi
@@ -538,9 +529,9 @@ do_upload() {
       [ -f "$stage/NOTICE" ] || { echo "incomplete staging: missing $stage/NOTICE; rerun --stage" >&2; exit 1; }
     fi
     echo "creating public repo $repo"
-    "${cli_create[@]}" "$repo" || echo "repo create failed (it may already exist); upload will verify access"
+    hf repos create --public "$repo" || echo "repo create failed (it may already exist); upload will verify access"
     echo "uploading $stage -> $repo"
-    "${cli_upload[@]}" "$repo" "$stage" .
+    hf upload "$repo" "$stage" .
   done
 
   cat <<EOF

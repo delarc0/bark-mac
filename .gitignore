@@ -16,5 +16,7 @@ Package.resolved
 
 # Signing
 *.p12
+*.pem
+*.p8
 *.mobileprovision
 *.provisionprofile

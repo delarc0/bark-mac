@@ -25,6 +25,7 @@ runs=("fleurs-sv swedish sv" "fleurs-sv general sv"
 
 variants=("$@")
 [ $# -eq 0 ] && variants=(fp16 q8)
+regressed=()
 for variant in "${variants[@]}"; do
   bits=""; [ "$variant" = q8 ] && bits=8
   out="$eval_dir/p1a/$variant"
@@ -44,6 +45,10 @@ for variant in "${variants[@]}"; do
       --clips "$eval_dir/sets/$1/clips" --out "$out-rt/results/$1-$2.jsonl" 2> >(grep -v '^\[mlx-eval\] [0-9]*/' >&2)
   done
   echo "== $variant =="
-  score "$out" --baseline "$here/baseline-mlx.json" || true
+  score "$out" --baseline "$here/baseline-mlx.json" || regressed+=("$variant")
   score "$out-rt" --table-only
 done
+if [ ${#regressed[@]} -gt 0 ]; then
+  echo "P1a FAILED: ${regressed[*]} regressed against baseline-mlx.json" >&2
+  exit 1
+fi
