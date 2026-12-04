@@ -11,6 +11,13 @@ import os
 final class HQLink {
     /// LAB37's hq, used when the address field is left empty.
     static let defaultBase = "https://hq.lab37.io"
+    /// `bark`, or `bark-dev` in a Debug build, so two Barks on one Mac never take each other's callback.
+    static let scheme = Bundle.main.infoDictionary?["BarkHQURLScheme"] as? String ?? "bark"
+    #if DEBUG
+    static let keychainService = HQSettings.keychainService + ".dev"
+    #else
+    static let keychainService = HQSettings.keychainService
+    #endif
 
     private(set) var status: HQSettings.Status = .off
     private(set) var host: String?
@@ -23,6 +30,7 @@ final class HQLink {
 
     @ObservationIgnored private let settings: HQSettings
     @ObservationIgnored private let pairing: HQPairing
+    @ObservationIgnored private let store: MeetingStore?
     @ObservationIgnored private let uploader: HQUploader?
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var syncAgain = false
@@ -30,9 +38,10 @@ final class HQLink {
     @ObservationIgnored private let log = Logger(subsystem: "se.lab37.bark.mac", category: "HQ")
 
     init(store: MeetingStore?) {
-        let settings = HQSettings()
+        let settings = HQSettings(tokens: KeychainTokenStore(service: Self.keychainService))
         self.settings = settings
-        pairing = HQPairing(settings: settings)
+        self.store = store
+        pairing = HQPairing(settings: settings, scheme: Self.scheme)
         let info = Bundle.main.infoDictionary
         let version = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
         uploader = store.map { HQUploader(store: $0, settings: settings, appVersion: version) }
@@ -47,12 +56,18 @@ final class HQLink {
         host = settings.baseURL?.host()
     }
 
-    /// Opens hq's approval page in the browser; hq answers through bark://hq-connected. The address
+    /// Opens hq's approval page in the browser; hq answers through <scheme>://hq-connected. The address
     /// is stored only here, on the user's tap, so nothing is contacted before it.
     func connect() {
         let typed = baseText.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try settings.setBaseURL(typed.isEmpty ? Self.defaultBase : typed)
+            if try settings.setBaseURL(typed.isEmpty ? Self.defaultBase : typed) {
+                do {
+                    try store?.requeueAll()
+                } catch {
+                    log.error("Re-queue for the new hq failed: \(String(describing: error), privacy: .public)")
+                }
+            }
         } catch {
             problem = "The hq address must start with https://."
             return
@@ -68,20 +83,22 @@ final class HQLink {
         }
     }
 
-    /// The bark://hq-connected callback. False when the URL is not one.
+    /// The <scheme>://hq-connected callback. False when the URL is not one.
     func handle(_ url: URL) -> Bool {
-        guard HQPairing.isCallback(url) else { return false }
+        guard pairing.isCallback(url) else { return false }
         awaitingApproval = false
-        do {
-            try pairing.complete(url)
-            problem = nil
-            log.info("Connected to hq")
-            refresh()
-            sync()
-        } catch {
-            log.error("Pairing callback refused: \(String(describing: error), privacy: .public)")
-            problem = "Connecting to hq did not finish. Click Connect to hq to try again."
-            refresh()
+        Task {
+            do {
+                try await pairing.complete(url)
+                problem = nil
+                log.info("Connected to hq")
+                refresh()
+                sync()
+            } catch {
+                log.error("Pairing callback refused: \(String(describing: error), privacy: .public)")
+                problem = "Connecting to hq did not finish. Click Connect to hq to try again."
+                refresh()
+            }
         }
         return true
     }
@@ -105,18 +122,14 @@ final class HQLink {
         Task {
             repeat {
                 syncAgain = false
-                let report = await uploader.drain()
+                let report = await uploader.sync()
+                if let failure = report.deletionsFailed {
+                    log.error("hq deletions sync failed: \(failure, privacy: .public)")
+                }
                 if !report.acknowledged.isEmpty || !report.rejected.isEmpty {
                     log.info("hq: \(report.acknowledged.count, privacy: .public) sent, \(report.rejected.count, privacy: .public) refused")
                 }
-                if !report.rejected.isEmpty { MeetingLibrary.shared.notifyChanged() }
-                if !report.needsReconnect {
-                    do {
-                        if !(try await uploader.syncDeletions()).isEmpty { MeetingLibrary.shared.notifyChanged() }
-                    } catch {
-                        log.error("hq deletions sync failed: \(String(describing: error), privacy: .public)")
-                    }
-                }
+                if !report.rejected.isEmpty || !report.deleted.isEmpty { MeetingLibrary.shared.notifyChanged() }
             } while syncAgain
             syncing = false
             refresh()

@@ -84,10 +84,11 @@ targets:
         # Google's public OAuth client id for the calendar (no secret exists for an iOS-type
         # client); empty = the calendar feature is off. Its reversed form is the sign-in callback.
         BarkGoogleClientID: $(BARK_GOOGLE_CLIENT_ID)
-        # bark://hq-connected is hq's pairing callback (tasks/bark-hq-api.md).
+        # <scheme>://hq-connected is hq's pairing callback (tasks/bark-hq-api.md); the app reads its scheme here.
+        BarkHQURLScheme: $(BARK_HQ_URL_SCHEME)
         CFBundleURLTypes:
           - CFBundleURLName: se.lab37.bark.hq
-            CFBundleURLSchemes: [bark]
+            CFBundleURLSchemes: [$(BARK_HQ_URL_SCHEME)]
           - CFBundleURLName: se.lab37.bark.google
             CFBundleURLSchemes: [$(BARK_GOOGLE_URL_SCHEME)]
     settings:
@@ -107,6 +108,7 @@ targets:
           PRODUCT_NAME: Bark Dev
           PRODUCT_BUNDLE_IDENTIFIER: se.lab37.bark.mac.dev
           BARK_FEED_URL: ""
+          BARK_HQ_URL_SCHEME: bark-dev
           CODE_SIGN_ENTITLEMENTS: App/BarkDev.entitlements
           # Xcode's ad-hoc signature leaves the hardened runtime out unless asked.
           OTHER_CODE_SIGN_FLAGS: --options=runtime
@@ -116,4 +118,5 @@ targets:
           # MLX needs Apple silicon; without this a Release archive comes out universal.
           ARCHS: arm64
           BARK_FEED_URL: https://delarc0.github.io/bark-mac/appcast.xml
+          BARK_HQ_URL_SCHEME: bark
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: SPARKLE

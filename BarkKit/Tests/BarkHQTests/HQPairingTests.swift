@@ -4,130 +4,189 @@ import Testing
 
 struct HQPairingTests {
     let base = "https://hq.lab37.io"
+    let goodCode = "lhc_3q2-7wEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo"
+    let goodToken = "lhb_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
-    func callback(token: String = "tok_device_1", nonce: String, base: String? = nil) -> URL {
-        var components = URLComponents(string: "bark://hq-connected")!
-        components.percentEncodedQuery = "token=\(HQEncoding.query(token))&nonce=\(nonce)&base=\(HQEncoding.query(base ?? self.base))"
+    func callback(scheme: String = "bark", code: String? = nil, nonce: String, base: String) -> URL {
+        var components = URLComponents(string: "\(scheme)://hq-connected")!
+        components.percentEncodedQuery = "code=\(HQEncoding.query(code ?? goodCode))&nonce=\(nonce)&base=\(HQEncoding.query(base))"
         return components.url!
     }
 
-    func nonce(_ url: URL) -> String {
-        URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "nonce" }!.value!
+    func query(_ url: URL, _ name: String) -> String {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == name }!.value!
     }
 
-    @Test func connectURLCarriesDeviceAndAFreshNonce() throws {
+    /// A pairing against a stub hq that answers the token exchange with the response fixture.
+    func paired(scheme: String = "bark", now: @escaping @Sendable () -> Date = { .now }) throws -> (TestSettings, StubServer, HQPairing) {
+        let test = TestSettings(), server = StubServer()
+        try test.settings.setBaseURL(server.base.absoluteString)
+        server.respond(status: 200, json: try Fixture.text("token-response-v1.json"))
+        return (test, server, HQPairing(settings: test.settings, scheme: scheme, session: server.session, now: now))
+    }
+
+    @Test func connectURLCarriesDeviceNonceChallengeAndScheme() throws {
         let test = TestSettings()
         defer { test.cleanUp() }
         try test.settings.setBaseURL(base + "/")
         let pairing = HQPairing(settings: test.settings)
         let url = try pairing.begin(deviceName: "Erik’s MacBook Pro & co+1")
         #expect(url.absoluteString.hasPrefix("https://hq.lab37.io/bark/connect?device=Erik%E2%80%99s%20MacBook%20Pro%20%26%20co%2B1&nonce="))
-        let first = nonce(url)
-        #expect(first.count == 64 && first.allSatisfy(\.isHexDigit))
-        #expect(nonce(try pairing.begin(deviceName: "Mac")) != first)
+        #expect(url.absoluteString.hasSuffix("&scheme=bark"))
+        let first = query(url, "nonce")
+        #expect(first.count == 64 && first.allSatisfy { $0.isHexDigit && !$0.isUppercase })
+        let challenge = query(url, "challenge")
+        #expect(challenge.count == 43 && !challenge.contains { "+/=".contains($0) })
+        let again = try pairing.begin(deviceName: "Mac")
+        #expect(query(again, "nonce") != first && query(again, "challenge") != challenge)
         #expect(pairing.isPending)
+        #expect(query(try HQPairing(settings: test.settings, scheme: "bark-dev").begin(deviceName: "Mac"), "scheme") == "bark-dev")
     }
 
-    @Test func acceptsTheMatchingCallbackOnce() throws {
-        let test = TestSettings()
+    @Test func challengeIsRFC7636S256() {
+        #expect(HQPairing.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    }
+
+    @Test func exchangesTheCodeOnceAndStoresTheToken() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings)
-        let good = callback(nonce: nonce(try pairing.begin(deviceName: "Mac")))
+        let url = try pairing.begin(deviceName: "Mac")
+        let good = callback(nonce: query(url, "nonce"), base: server.base.absoluteString)
         #expect(test.settings.status == .notConnected)
 
-        try pairing.complete(good)
-        #expect(test.tokens.all == ["hq.lab37.io": "tok_device_1"])
+        try await pairing.complete(good)
+        #expect(test.tokens.all == [server.base.host()!: goodToken])
         #expect(test.settings.status == .connected)
         #expect(!pairing.isPending)
-        #expect(throws: HQPairingError.noPairingPending) { try pairing.complete(good) }
+
+        let request = try #require(server.requests.first)
+        #expect(server.requests.count == 1)
+        #expect(request.request.httpMethod == "POST")
+        #expect(request.request.url == server.base.appending(path: "api/bark/token"))
+        #expect(request.request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+        #expect(request.request.value(forHTTPHeaderField: "Accept") == "application/json")
+        #expect(request.request.value(forHTTPHeaderField: "Bark-API-Version") == "1")
+        #expect(request.request.value(forHTTPHeaderField: "Authorization") == nil)
+        // The fixture body with this pairing's verifier, which must be the one behind the challenge sent.
+        let body = try #require(request.body)
+        let verifier = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])["verifier"] ?? ""
+        #expect(HQPairing.challenge(verifier) == query(url, "challenge"))
+        let expected = try Fixture.text("token-request-v1.json").replacingOccurrences(of: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", with: verifier)
+        #expect(try Fixture.json(body) == Fixture.json(Data(expected.utf8)))
+
+        await #expect(throws: HQPairingError.noPairingPending) { try await pairing.complete(good) }
+        #expect(server.requests.count == 1)
     }
 
-    @Test func rejectsACallbackWithNoPairingPending() throws {
-        let test = TestSettings()
+    @Test func aRefusedExchangeDropsThePairing() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        #expect(throws: HQPairingError.noPairingPending) {
-            try HQPairing(settings: test.settings).complete(callback(nonce: String(repeating: "0", count: 64)))
+        server.respond(status: 401, json: #"{"error": "unknown code"}"#)
+        let good = callback(nonce: query(try pairing.begin(deviceName: "Mac"), "nonce"), base: server.base.absoluteString)
+        await #expect(throws: HQError.server(401)) { try await pairing.complete(good) }
+        #expect(!pairing.isPending && test.tokens.all.isEmpty && test.settings.status == .notConnected)
+        await #expect(throws: HQPairingError.noPairingPending) { try await pairing.complete(good) }
+        #expect(server.requests.count == 1)
+    }
+
+    @Test func rejectsACallbackWithNoPairingPending() async throws {
+        let (test, server, pairing) = try paired()
+        defer { test.cleanUp() }
+        await #expect(throws: HQPairingError.noPairingPending) {
+            try await pairing.complete(callback(nonce: String(repeating: "0", count: 64), base: server.base.absoluteString))
         }
-        #expect(test.tokens.all.isEmpty)
+        #expect(test.tokens.all.isEmpty && server.requests.isEmpty)
     }
 
-    @Test func wrongNonceLeavesThePairingPending() throws {
-        let test = TestSettings()
+    @Test func wrongNonceLeavesThePairingPending() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings)
-        let right = nonce(try pairing.begin(deviceName: "Mac"))
-        let wrong = String(right.reversed())
-        #expect(throws: HQPairingError.nonceMismatch) { try pairing.complete(callback(token: "tok_evil", nonce: wrong)) }
-        #expect(throws: HQPairingError.nonceMismatch) { try pairing.complete(callback(nonce: String(right.dropLast()))) }
-        #expect(test.tokens.all.isEmpty && pairing.isPending)
-        try pairing.complete(callback(nonce: right))
-        #expect(test.tokens.all == ["hq.lab37.io": "tok_device_1"])
+        let base = server.base.absoluteString
+        let right = query(try pairing.begin(deviceName: "Mac"), "nonce")
+        await #expect(throws: HQPairingError.nonceMismatch) { try await pairing.complete(callback(code: "lhc_evil", nonce: String(right.reversed()), base: base)) }
+        await #expect(throws: HQPairingError.nonceMismatch) { try await pairing.complete(callback(nonce: String(right.dropLast()), base: base)) }
+        #expect(test.tokens.all.isEmpty && pairing.isPending && server.requests.isEmpty)
+        try await pairing.complete(callback(nonce: right, base: base))
+        #expect(test.tokens.all == [server.base.host()!: goodToken])
     }
 
-    @Test func expiresAfterTenMinutes() throws {
-        let test = TestSettings(), clock = TestClock()
+    @Test func expiresAfterTenMinutes() async throws {
+        let clock = TestClock()
+        let (test, server, pairing) = try paired(now: { clock.now })
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings, now: { clock.now })
-        let onTime = nonce(try pairing.begin(deviceName: "Mac"))
+        let base = server.base.absoluteString
+        let onTime = query(try pairing.begin(deviceName: "Mac"), "nonce")
         clock.advance(600)
-        try pairing.complete(callback(nonce: onTime))
+        try await pairing.complete(callback(nonce: onTime, base: base))
 
-        let late = nonce(try pairing.begin(deviceName: "Mac"))
+        let late = query(try pairing.begin(deviceName: "Mac"), "nonce")
         clock.advance(601)
         #expect(!pairing.isPending)
-        #expect(throws: HQPairingError.expired) { try pairing.complete(callback(token: "tok_late", nonce: late)) }
-        #expect(throws: HQPairingError.noPairingPending) { try pairing.complete(callback(token: "tok_late", nonce: late)) }
-        #expect(test.tokens.all == ["hq.lab37.io": "tok_device_1"])
+        await #expect(throws: HQPairingError.expired) { try await pairing.complete(callback(nonce: late, base: base)) }
+        await #expect(throws: HQPairingError.noPairingPending) { try await pairing.complete(callback(nonce: late, base: base)) }
+        #expect(server.requests.count == 1)
     }
 
-    @Test func rejectsAnotherBaseAndConsumesTheNonce() throws {
-        let test = TestSettings()
+    @Test func rejectsAnotherBaseAndConsumesTheNonce() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings)
-        let value = nonce(try pairing.begin(deviceName: "Mac"))
-        #expect(throws: HQPairingError.baseMismatch) { try pairing.complete(callback(nonce: value, base: "https://evil.example")) }
-        #expect(throws: HQPairingError.noPairingPending) { try pairing.complete(callback(nonce: value)) }
+        let base = server.base.absoluteString
+        let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+        await #expect(throws: HQPairingError.baseMismatch) { try await pairing.complete(callback(nonce: value, base: "https://evil.example")) }
+        await #expect(throws: HQPairingError.noPairingPending) { try await pairing.complete(callback(nonce: value, base: base)) }
 
-        let renamed = nonce(try pairing.begin(deviceName: "Mac"))
+        let renamed = query(try pairing.begin(deviceName: "Mac"), "nonce")
         try test.settings.setBaseURL("https://other.lab37.io")
-        #expect(throws: HQPairingError.baseMismatch) { try pairing.complete(callback(nonce: renamed)) }
-        #expect(test.tokens.all.isEmpty)
+        await #expect(throws: HQPairingError.baseMismatch) { try await pairing.complete(callback(nonce: renamed, base: base)) }
+        #expect(test.tokens.all.isEmpty && server.requests.isEmpty)
     }
 
-    @Test func rejectsBadTokens() throws {
-        let test = TestSettings()
+    @Test func refusesBadCodesAndTokens() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings)
-        for token in ["", "tok with space", "tok\r\nX-Evil: 1", String(repeating: "a", count: 1025), "tök"] {
-            let value = nonce(try pairing.begin(deviceName: "Mac"))
-            #expect(throws: HQPairingError.invalidToken, "\(token.debugDescription)") { try pairing.complete(callback(token: token, nonce: value)) }
+        let base = server.base.absoluteString
+        for code in ["", "lhc with space", "lhc\r\nX-Evil: 1", String(repeating: "a", count: 1025), "löc"] {
+            let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+            await #expect(throws: HQPairingError.invalidCode, "\(code.debugDescription)") { try await pairing.complete(callback(code: code, nonce: value, base: base)) }
         }
-        #expect(test.tokens.all.isEmpty)
+        #expect(server.requests.isEmpty)
+        for token in ["", "lhb with space", "lhb\r\nX-Evil: 1", String(repeating: "a", count: 1025), "löb"] {
+            server.respond(status: 200, json: String(data: try JSONEncoder().encode(["token": token]), encoding: .utf8)!)
+            let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+            await #expect(throws: HQPairingError.invalidToken, "\(token.debugDescription)") { try await pairing.complete(callback(nonce: value, base: base)) }
+        }
+        server.respond(status: 200, json: #"{"tok": "x"}"#)
+        let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+        await #expect(throws: HQError.invalidResponse("not a token response")) { try await pairing.complete(callback(nonce: value, base: base)) }
+        #expect(test.tokens.all.isEmpty && test.settings.status == .notConnected)
     }
 
-    @Test func rejectsMalformedCallbacks() throws {
-        let test = TestSettings()
+    @Test func rejectsMalformedCallbacks() async throws {
+        let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
-        try test.settings.setBaseURL(base)
-        let pairing = HQPairing(settings: test.settings)
-        let value = nonce(try pairing.begin(deviceName: "Mac"))
-        let encodedBase = HQEncoding.query(base)
-        for text in ["bark://other?token=t&nonce=\(value)&base=\(encodedBase)",
-                     "barkx://hq-connected?token=t&nonce=\(value)&base=\(encodedBase)",
-                     "bark://hq-connected/extra?token=t&nonce=\(value)&base=\(encodedBase)",
+        let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+        let encodedBase = HQEncoding.query(server.base.absoluteString)
+        for text in ["bark://other?code=c&nonce=\(value)&base=\(encodedBase)",
+                     "barkx://hq-connected?code=c&nonce=\(value)&base=\(encodedBase)",
+                     "bark-dev://hq-connected?code=c&nonce=\(value)&base=\(encodedBase)",
+                     "bark://hq-connected/extra?code=c&nonce=\(value)&base=\(encodedBase)",
                      "bark://hq-connected?nonce=\(value)&base=\(encodedBase)",
-                     "bark://hq-connected?token=t&token=u&nonce=\(value)&base=\(encodedBase)",
-                     "bark://hq-connected?token=t&nonce=\(value)",
+                     "bark://hq-connected?token=t&nonce=\(value)&base=\(encodedBase)",
+                     "bark://hq-connected?code=c&code=d&nonce=\(value)&base=\(encodedBase)",
+                     "bark://hq-connected?code=c&nonce=\(value)",
                      "bark://hq-connected"] {
-            #expect(throws: HQPairingError.notACallback, "\(text)") { try pairing.complete(URL(string: text)!) }
+            await #expect(throws: HQPairingError.notACallback, "\(text)") { try await pairing.complete(URL(string: text)!) }
         }
-        #expect(pairing.isPending && test.tokens.all.isEmpty)
+        #expect(pairing.isPending && test.tokens.all.isEmpty && server.requests.isEmpty)
+    }
+
+    @Test func aDevBuildTakesOnlyItsOwnScheme() async throws {
+        let (test, server, pairing) = try paired(scheme: "bark-dev")
+        defer { test.cleanUp() }
+        let value = query(try pairing.begin(deviceName: "Mac"), "nonce")
+        #expect(!pairing.isCallback(callback(nonce: value, base: server.base.absoluteString)))
+        try await pairing.complete(callback(scheme: "bark-dev", nonce: value, base: server.base.absoluteString))
+        #expect(test.settings.status == .connected)
     }
 
     @Test func validatesTheBaseURL() throws {

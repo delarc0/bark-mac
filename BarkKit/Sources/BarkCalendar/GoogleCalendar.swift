@@ -89,7 +89,7 @@ public actor GoogleCalendar {
     private func events(of calendar: String, from: Date, to: Date) async throws -> [CalendarCandidate] {
         let page: GoogleEvents.Page = try await get("calendars/\(calendar)/events", query: [
             "singleEvents": "true", "orderBy": "startTime", "maxResults": "50",
-            "timeMin": GoogleEncoding.time(from), "timeMax": GoogleEncoding.time(to),
+            "timeMin": from.formatted(.iso8601), "timeMax": to.formatted(.iso8601),
             "fields": GoogleEvents.fields,
         ])
         return GoogleEvents.candidates(page)
@@ -201,12 +201,6 @@ enum GoogleEvents {
         }
         guard let day = moment.date else { return nil }
         return try? Date(day, strategy: Date.ISO8601FormatStyle.iso8601.year().month().day())
-    }
-}
-
-enum GoogleEncoding {
-    static func time(_ date: Date) -> String {
-        date.formatted(.iso8601)
     }
 }
 

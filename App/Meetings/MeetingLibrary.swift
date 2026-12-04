@@ -31,7 +31,12 @@ final class MeetingLibrary {
     private init() {
         var store: MeetingStore?
         do {
+            #if DEBUG
+            // Bark Dev never touches the shipping Bark's meetings.
+            store = try MeetingStore(root: URL.applicationSupportDirectory.appending(path: "Bark Dev/Meetings"))
+            #else
             store = try MeetingStore()
+            #endif
         } catch {
             log.error("Meeting store unavailable: \(String(describing: error), privacy: .public)")
         }
