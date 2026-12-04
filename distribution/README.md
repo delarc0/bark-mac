@@ -88,7 +88,8 @@ version and paths instead; paste them from the repo root.
 ## Key management
 
 - Public key is committed in `project.yml` (safe, public by design).
-- Private key is in the login keychain of the release machine. Back it up with:
+- The release signs with the private key file `~/.config/sparkle/oswald-ed25519.key` (chmod 600; Bark and Oswald share
+  one key pair). The login keychain holds the same key, but an unattended run cannot read it. Back it up with:
   ```bash
   build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/bark-sparkle-private.pem
   ```

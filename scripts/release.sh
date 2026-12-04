@@ -20,6 +20,8 @@ TEAM_ID="4D2U237VRC"
 PROFILE="AC_NOTARY"
 REPO="delarc0/bark-mac"
 LOG=/tmp/bark-release.log
+# The key pair Bark and Oswald share, as a file: the login keychain's copy cannot be read by an unattended run.
+ED_KEY="$HOME/.config/sparkle/oswald-ed25519.key"
 
 bold() { printf '  \033[1m%s\033[0m\n' "$*"; }
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
@@ -95,10 +97,10 @@ preflight() {
     echo "  notary: MISSING - xcrun notarytool store-credentials ${PROFILE} --key AuthKey.p8 --key-id <id> --issuer <uuid>"
     PREFLIGHT_OK=0
   fi
-  if security find-generic-password -s "https://sparkle-project.org" >/dev/null 2>&1; then
-    bold "sparkle: EdDSA private key in login keychain"
+  if [ -f "$ED_KEY" ] && openssl pkeyutl -help 2>&1 | grep -q -- -rawin; then
+    bold "sparkle: EdDSA private key file present, openssl can check its signature"
   else
-    echo "  sparkle: private key MISSING from keychain - re-import from 1Password backup (generate_keys -f <pem>)"
+    echo "  sparkle: no key at ${ED_KEY} (export once: generate_keys -x ${ED_KEY} && chmod 600), or openssl lacks -rawin (brew install openssl)"
     PREFLIGHT_OK=0
   fi
   if gh auth status >/dev/null 2>&1; then
@@ -250,7 +252,15 @@ rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 SIGN_UPDATE=$(find build/SourcePackages/artifacts -type f -path '*/bin/sign_update' 2>/dev/null | head -1)
 [ -n "$SIGN_UPDATE" ] || fail "sign_update not found under build/SourcePackages (did the archive resolve packages?)"
-ED_LINE=$("$SIGN_UPDATE" "$ZIP")
+ED_LINE=$("$SIGN_UPDATE" --ed-key-file "$ED_KEY" "$ZIP") || fail "sign_update failed with the key at $ED_KEY"
+# A signature from another key is refused by every installed Bark: it must verify under the app's SUPublicEDKey.
+SIG=$(echo "$ED_LINE" | sed -n 's/.*sparkle:edSignature="\([^"]*\)".*/\1/p')
+[ -n "$SIG" ] || fail "sign_update printed no signature"
+PUB=$(plutil -extract SUPublicEDKey raw "$APP/Contents/Info.plist") || fail "the built app has no SUPublicEDKey"
+{ printf '\060\052\060\005\006\003\053\145\160\003\041\000'; echo "$PUB" | base64 -D; } > build/sparkle-pub.der
+echo "$SIG" | base64 -D > build/sparkle-sig.bin
+openssl pkeyutl -verify -pubin -inkey build/sparkle-pub.der -keyform DER -rawin -in "$ZIP" -sigfile build/sparkle-sig.bin >/dev/null \
+  || fail "the signature does not verify under the app's public key: $ED_KEY is not the key Bark ships with"
 bold "$ED_LINE"
 
 step "Appcast"
