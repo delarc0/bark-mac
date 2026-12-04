@@ -32,11 +32,15 @@ final class NotebookWindowController: AppWindowController, NSMenuItemValidation 
                 self.model.reload()
             }
         }
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak model] _ in
-            MainActor.assumeIsolated { model?.flushNotes() }
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // Ends editing so a title typed without Return is committed; onDisappear does not fire on close.
+                self?.window?.makeFirstResponder(nil)
+                self?.model.flushNotes()
+            }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: NSApp, queue: .main) { [weak model] _ in
-            MainActor.assumeIsolated { model?.flushNotes() }
+            MainActor.assumeIsolated { model?.flushBeforeQuit() }
         }
     }
 
@@ -125,7 +129,7 @@ private struct NotebookSidebar: View {
             ForEach(model.groups) { group in
                 Section {
                     ForEach(group.rows) { row in
-                        NotebookRow(row: row, recording: model.isRecording(row.meeting))
+                        NotebookRow(row: row, title: model.displayTitle(for: row.meeting), recording: model.isRecording(row.meeting))
                             .tag(row.id)
                     }
                 } header: {
@@ -191,12 +195,13 @@ private struct CalendarConnectRow: View {
 
 private struct NotebookRow: View {
     let row: NotebookModel.Row
+    let title: String
     let recording: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(displayTitle)
+                Text(title)
                     .lineLimit(1)
                     .foregroundStyle(Color(nsColor: .labelColor))
                 HStack(spacing: 5) {
@@ -227,12 +232,6 @@ private struct NotebookRow: View {
         }
         .padding(.vertical, 3)
     }
-
-    private var displayTitle: String {
-        if let title = row.meeting.title, !title.isEmpty { return title }
-        if let preview = row.preview, !preview.isEmpty { return preview }
-        return row.meeting.startedAt.formatted(.dateTime.weekday(.wide).hour().minute())
-    }
 }
 
 private struct NotebookDetail: View {
@@ -251,7 +250,11 @@ private struct NotebookDetail: View {
                     NotebookMetaLine(model: model, meeting: meeting, compact: compact)
                         .padding(.top, 4)
                     if let message = model.detail.rejected {
-                        NotebookRejectedNotice(message: message, retry: model.retryUpload)
+                        NotebookNotice(title: "hq didn't accept this meeting", message: message, retry: model.retryUpload)
+                            .padding(.top, 12)
+                    }
+                    if model.notesUnsaved {
+                        NotebookNotice(title: NotebookModel.unsavedNotice)
                             .padding(.top, 12)
                     }
                     NoteEditor(text: $model.notesText, focusToken: model.focusNotesToken)
@@ -451,23 +454,28 @@ private struct NotebookMetaLine: View {
     }
 }
 
-private struct NotebookRejectedNotice: View {
-    let message: String
-    let retry: () -> Void
+private struct NotebookNotice: View {
+    let title: String
+    var message: String?
+    var retry: (() -> Void)?
 
     var body: some View {
         GroupBox {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("hq didn't accept this meeting")
-                    Text(message)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                    Text(title)
+                    if let message {
+                        Text(message)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
                 }
                 Spacer()
-                Button("Try Again", action: retry)
+                if let retry {
+                    Button("Try Again", action: retry)
+                }
             }
             .padding(4)
         }

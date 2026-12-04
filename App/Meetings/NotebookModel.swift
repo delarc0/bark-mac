@@ -26,7 +26,7 @@ final class NotebookModel {
         var id: String {
             switch self {
             case .segment(let segment): "s\(segment.id ?? 0)"
-            case .gap(let gap): "g\(gap.at)\(gap.reason)"
+            case .gap(let gap): "g\(gap.id)"
             }
         }
 
@@ -68,6 +68,8 @@ final class NotebookModel {
             }
         }
     }
+    /// The notes left behind on the last switch could not be saved and went to the clipboard.
+    private(set) var notesUnsaved = false
     var transcriptOpen = false
     var focusNotesToken = 0
     private(set) var recorderState: MeetingRecorder.State = .idle
@@ -168,20 +170,40 @@ final class NotebookModel {
         recorder?.stop()
     }
 
-    func flushNotes() {
+    static let unsavedNotice = "Notes couldn't be saved. They're on the clipboard."
+
+    /// False when the notes could not be written; they stay unsaved in `notesText`.
+    @discardableResult
+    func flushNotes() -> Bool {
         save?.cancel()
         save = nil
-        guard dirty, let notesMeetingID, let store else { return }
+        guard dirty, let notesMeetingID, let store else { return true }
         do {
             try store.setNotes(notesMeetingID, notesText)
+        } catch {
+            log.error("Saving notes failed: \(String(describing: error), privacy: .public)")
+            return false
+        }
+        do {
             if let meeting = try store.meeting(notesMeetingID), meeting.status.isFinished {
                 try store.enqueue(notesMeetingID)
                 hq?.sync()
             }
             dirty = false
         } catch {
-            log.error("Saving notes failed: \(String(describing: error), privacy: .public)")
+            log.error("Queueing notes for hq failed: \(String(describing: error), privacy: .public)")
         }
+        return true
+    }
+
+    /// Nothing is left on screen after quitting, so unsaved notes are announced with an alert.
+    func flushBeforeQuit() {
+        guard !flushNotes() else { return }
+        copy(notesText)
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = Self.unsavedNotice
+        alert.runModal()
     }
 
     private var transcriptLines: [TranscriptText.Line] {
@@ -283,7 +305,8 @@ final class NotebookModel {
     }
 
     private func loadNotes() {
-        flushNotes()
+        notesUnsaved = !flushNotes()
+        if notesUnsaved { copy(notesText) }
         notesMeetingID = nil
         loadingNotes = true
         notesText = ""

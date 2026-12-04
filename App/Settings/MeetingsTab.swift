@@ -147,6 +147,8 @@ enum LegacyModels {
 
     /// Bytes on disk across the folders that exist; nil when neither does.
     static func size() -> Int64? {
+        // Only a Mac that ran 0.2.x can have them; looking on any other could prompt for Documents for nothing.
+        guard UserDefaults.standard.object(forKey: "onboarding.completed") != nil else { return nil }
         let existing = folders.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !existing.isEmpty else { return nil }
         let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]

@@ -75,13 +75,9 @@ public struct Notes: Sendable, Equatable {
 }
 
 public struct Gap: Sendable, Equatable {
+    public let id: Int64
     public let at: Double
     public let reason: String
-
-    public init(at: Double, reason: String) {
-        self.at = at
-        self.reason = reason
-    }
 }
 
 /// A meeting queued for hq. The row stays until hq acknowledges it or rejects it for good.
@@ -402,8 +398,8 @@ public final class MeetingStore: Sendable {
     }
 
     public func gaps(_ meeting: UUID) throws -> [Gap] {
-        try db.query("SELECT at_s, reason FROM gaps WHERE meeting_id = ? ORDER BY at_s, id", [meeting.uuidString]) {
-            Gap(at: $0.double(0), reason: $0.text(1))
+        try db.query("SELECT id, at_s, reason FROM gaps WHERE meeting_id = ? ORDER BY at_s, id", [meeting.uuidString]) {
+            Gap(id: $0.int(0), at: $0.double(1), reason: $0.text(2))
         }
     }
 
