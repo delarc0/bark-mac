@@ -81,6 +81,10 @@ struct Segmenter {
             // Fail open: losing words is worse than decoding a chunk that holds none.
             if openStart == nil { openStart = chunkStart }
             speechChunks.append(true)
+            // Silero's sample count must keep pace with ours, and the segment just opened must end on its next pause.
+            state.processedSamples += Self.chunkSize
+            state.triggered = true
+            state.tempEndSample = nil
             return
         }
         state = result.state
