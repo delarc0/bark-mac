@@ -1566,3 +1566,24 @@ segment.
 via mlx-audio 0.6.4, language forced to Swedish, scored with `score.py`'s
 normalizer: **fleurs-sv WER 19.92%** against KB's 5.81%. Not a candidate for
 Swedish.
+
+## Dependency pass (2026-12-04)
+
+Only FluidAudio had a newer stable release. mlx-swift 0.33.0, Sparkle 2.10.1
+(2.11.0 is a beta) and swift-numerics 1.1.1 are still the newest.
+
+- **FluidAudio 0.18.5** (from 0.18.2). Its VAD folder is unchanged, so Silero
+  and p1a are untouched. The offline diarizer now releases Core ML outputs per
+  embedding batch, and the audio loader behind `makeDiskBackedSource` was
+  rewritten. AMI, both sets, 12 files: RTTMs byte-identical to 0.18.2. Speed
+  not compared: the Mac was busy (32 to 39 s per set against 28 s on a quiet
+  Mac in November, about 350x real time either way).
+- **prep.py**: pyarrow 26.0.1, soundfile 0.14.0, numpy 2.5.5. All 898 clips
+  rebuilt with the new pins hold the same samples as the existing sets (the
+  files differ only in libsndfile's PEAK timestamp).
+- **Not bumped, on purpose.** whisper-normalizer 1.0.1 changes the English
+  normalizer: the same transcripts score 4.31% where 0.1.15 scores 4.71%
+  (fleurs-en), so every English number above and `baseline-mlx.json` would stop
+  comparing. `quantize.py` stays on mlx 0.32.3, the version that built the
+  weights the manifests checksum (0.32.5 is out).
+- xcodegen 2.49.0 on the build Mac (was 2.46.0); the app builds.

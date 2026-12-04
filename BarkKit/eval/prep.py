@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pyarrow==26.0.0", "soundfile==0.13.1", "numpy==2.4.4"]
+# dependencies = ["pyarrow==26.0.1", "soundfile==0.14.0", "numpy==2.5.5"]
 # ///
 """Builds every eval set under <eval dir>/sets/<set>/clips (16 kHz mono WAV),
 outside git. A set that already has its clips is left alone."""
