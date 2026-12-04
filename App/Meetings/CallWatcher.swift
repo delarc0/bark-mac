@@ -29,6 +29,11 @@ final class CallWatcher {
         offers.markHandled(AudioApps.running())
     }
 
+    /// Every call counts as new again.
+    func forgetHandled() {
+        offers = CallOffers()
+    }
+
     private func poll() {
         let change = offers.observe(AudioApps.running(), appName: AudioApps.localizedName(forPID:))
         if change != .none { onChange?(change) }

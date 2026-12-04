@@ -110,6 +110,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             meetingStartedFromOffer = false
             watchCallEnd()
         case .finishing:
+            // The recorded call is over, so the same app's next call is a new one to offer.
+            if callEnd?.hasEnded == true { watcher.forgetHandled() }
             stopWatchingCallEnd()
         case .idle:
             meetingStartedFromOffer = false
