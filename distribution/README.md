@@ -41,9 +41,11 @@ Verify readiness any time:
 ```
 
 That does, in order: preflight (which also refuses while the app's default
-models still point at the placeholder URL: run
-`BarkKit/scripts/publish-models.sh` and `--apply-urls` first) → bump `MARKETING_VERSION` +
-`CURRENT_PROJECT_VERSION` in `project.yml` → archive Release → export with
+models still point at the placeholder URL or any of their Hugging Face files does
+not answer: run `BarkKit/scripts/publish-models.sh`, `--upload` and `--apply-urls`
+first) → release guard → `swift test` in BarkKit → bump `MARKETING_VERSION` +
+`CURRENT_PROJECT_VERSION` in `project.yml` → archive Release (then restore
+`BarkKit/Package.resolved`, which the archive dirties) → export with
 Developer ID (`ExportOptions.plist`) → notarize (`AC_NOTARY`, waits) → staple →
 verify (codesign strict, hardened-runtime flag, **audio-input entitlement**,
 staple, Gatekeeper) → build + notarize a drag-to-Applications **DMG** →
