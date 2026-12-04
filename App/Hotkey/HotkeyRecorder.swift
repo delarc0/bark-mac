@@ -2,9 +2,10 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// Captures the next hotkey: any modifier (left and right apart), Fn, Caps Lock, or a key that
-/// does not edit text. The tap is listen-only, so a bound letter, Space, Return or Delete would
-/// also type into the focused app on every dictation; those are refused.
+/// Captures the next hotkey: any modifier but Command (left and right apart), Fn, Caps Lock, or a
+/// key that does not edit text. The tap is listen-only, so a bound letter, Space, Return or Delete
+/// would also type into the focused app on every dictation; those are refused. Command is refused
+/// because it starts every shortcut, Cmd-Tab out of the recorder included.
 struct HotkeyRecorder: View {
     /// Posted with a Bool (true = capturing) so the global tap pauses while a key is captured.
     static let listeningChanged = Notification.Name("se.lab37.bark.mac.HotkeyRecorder.listeningChanged")
@@ -37,6 +38,7 @@ struct HotkeyRecorder: View {
         // onDisappear does not fire when the window is closed outright, which would leave the
         // global tap paused.
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in stopListening() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopListening() }
     }
 
     private func toggle() {
@@ -91,8 +93,6 @@ struct HotkeyRecorder: View {
         kVK_RightControl: (0x2000, "Right Control"),
         kVK_Option: (0x20, "Left Option"),
         kVK_RightOption: (0x40, "Right Option"),
-        kVK_Command: (0x08, "Left Command"),
-        kVK_RightCommand: (0x10, "Right Command"),
         kVK_Function: (0x0080_0000, "Fn"),
         kVK_CapsLock: (0x0001_0000, "Caps Lock"),
     ]
