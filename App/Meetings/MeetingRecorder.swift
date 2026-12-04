@@ -44,6 +44,7 @@ final class MeetingRecorder {
     private var warnedTapSilent = false
     private var warnedDeadMic = false
     private var warnedDisk = false
+    private var quitting = false
     private var calendarLookup: Task<Void, Never>?
     /// A meeting started early finds its event on a later try.
     static let calendarRetries: [TimeInterval] = [0, 120, 360]
@@ -89,12 +90,15 @@ final class MeetingRecorder {
         return serially { await self.finish() }
     }
 
-    /// The work that finishes the current meeting, started if needed; nil when none is recording.
+    /// The work that finishes the current meeting, started if needed; one still starting is dropped. nil when idle.
     func finishForQuit() -> Task<Void, Never>? {
         switch state {
-        case .recording: stop()
-        case .finishing: lifecycle
-        case .idle, .starting: nil
+        case .recording: return stop()
+        case .finishing: return lifecycle
+        case .starting:
+            quitting = true
+            return lifecycle
+        case .idle: return nil
         }
     }
 
@@ -149,6 +153,13 @@ final class MeetingRecorder {
             log.error("Meeting failed to start: \(String(describing: error), privacy: .public)")
             state = .idle
             return say(PanelMessage(title: "Bark couldn't start the meeting", detail: String(describing: error)))
+        }
+        guard !quitting else {
+            // Quit while starting: nothing was recorded, and a meeting left behind would be recovered empty.
+            await capture.stop()
+            try? store.delete(session.id)
+            state = .idle
+            return
         }
         self.session = session
         self.paired = paired

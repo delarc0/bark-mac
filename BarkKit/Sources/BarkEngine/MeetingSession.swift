@@ -60,8 +60,14 @@ public actor MeetingSession {
         try await transcriber.checkLanguage(language)
         let meeting = try store.createMeeting(language: language, mode: mode, title: title)
         var files: [MeetingStream: Stream] = [:]
-        for stream in streams {
-            files[stream] = Stream(origin: 0, writer: try PCMWriter(url: store.rawAudio(meeting.id, stream)))
+        do {
+            for stream in streams {
+                files[stream] = Stream(origin: 0, writer: try PCMWriter(url: store.rawAudio(meeting.id, stream)))
+            }
+        } catch {
+            // Left in the store, the empty meeting would be "recovered" at the next launch.
+            try? store.delete(meeting.id)
+            throw error
         }
         return MeetingSession(id: meeting.id, store: store, transcriber: transcriber, vad: vad, language: language, streams: files)
     }
