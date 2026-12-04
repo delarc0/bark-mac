@@ -143,7 +143,7 @@ struct SessionTests {
         let transcriber = try await Fixtures.transcriber.value
         let audio = try Fixtures.clip("fleurs-en", "1660")
         let plain = try await transcriber.transcribe(audio, on: .general, language: "en")
-        let timestamped = try await transcriber.transcribeTimestamped(audio, on: .general, language: "en")
+        let timestamped = try await transcriber.transcribe(audio, on: .general, language: "en", timestamped: true)
         let words = { (text: String) in Set(text.lowercased().split(whereSeparator: { !$0.isLetter })) }
         let shared = words(plain.text).intersection(words(timestamped.text)).count
         #expect(Double(shared) >= 0.9 * Double(words(plain.text).count))
