@@ -319,6 +319,65 @@ struct HQUploaderTests {
         #expect(test.settings.status == .needsReconnect)
     }
 
+    @Test func deletionsAreAppliedBeforeUploading() async throws {
+        let test = TestSettings(), server = StubServer()
+        defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        try connected(server, test)
+        let store = try MeetingStore(root: root)
+        let deleted = try fixtureMeeting(store), kept = try fixtureMeeting(store)
+        server.respond { request, _ in
+            request.httpMethod == "GET"
+                ? (200, Data(#"{"deleted": ["\#(deleted.uuidString)"], "server_time": "2026-10-16T00:00:00Z"}"#.utf8))
+                : (201, Data())
+        }
+        let report = await HQUploader(store: store, settings: test.settings, appVersion: "1", session: server.session).sync()
+        #expect(report == HQUploader.Report(acknowledged: [kept], deleted: [deleted]))
+        #expect(server.requests.map { $0.request.httpMethod } == ["GET", "PUT"])
+        #expect(server.requests.last?.request.url?.lastPathComponent == kept.uuidString.lowercased())
+        #expect(try store.meeting(deleted) == nil)
+    }
+
+    @Test func aMeetingGoneFromHQIsDeletedHere() async throws {
+        let test = TestSettings(), server = StubServer()
+        defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        try connected(server, test)
+        let store = try MeetingStore(root: root)
+        let gone = try fixtureMeeting(store), kept = try fixtureMeeting(store)
+        server.respond { request, _ in
+            if request.httpMethod == "GET" { return (200, Data(#"{"deleted": [], "server_time": "2026-10-16T00:00:00Z"}"#.utf8)) }
+            return request.url?.lastPathComponent == gone.uuidString.lowercased() ? (410, Data()) : (201, Data())
+        }
+        let report = await HQUploader(store: store, settings: test.settings, appVersion: "1", session: server.session).sync()
+        #expect(report == HQUploader.Report(acknowledged: [kept], deleted: [gone]))
+        #expect(try store.meeting(gone) == nil && store.outboxItem(gone) == nil && store.meeting(kept) != nil)
+    }
+
+    @Test func disconnectingMidRoundStopsIt() async throws {
+        let test = TestSettings(), server = StubServer()
+        defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        try connected(server, test)
+        let store = try MeetingStore(root: root)
+        let first = try fixtureMeeting(store), second = try fixtureMeeting(store)
+        let settings = test.settings
+        server.respond { _, _ in
+            settings.disconnect()
+            return (201, Data())
+        }
+        let uploader = HQUploader(store: store, settings: test.settings, appVersion: "1", session: server.session)
+        #expect(await uploader.drain() == HQUploader.Report())
+        #expect(server.requests.count == 1)
+        #expect(try store.pendingOutbox().map(\.meetingID) == [first, second])
+
+        // Moved to another hq while the deletions answer was on its way: nothing is deleted, no cursor kept.
+        try test.settings.storeToken("tok_device_1", for: server.base)
+        server.respond { _, _ in
+            try? settings.setBaseURL("https://other.lab37.io")
+            return (200, Data(#"{"deleted": ["\#(first.uuidString)"], "server_time": "2026-10-16T00:00:00Z"}"#.utf8))
+        }
+        await #expect(throws: HQError.notConnected) { try await uploader.syncDeletions() }
+        #expect(try store.meeting(first) != nil && test.settings.deletionsSince == nil)
+    }
+
     @Test func offMeansNoRequestEver() async throws {
         let test = TestSettings()
         defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }

@@ -109,18 +109,14 @@ final class HQLink {
         Task {
             repeat {
                 syncAgain = false
-                let report = await uploader.drain()
+                let report = await uploader.sync()
+                if let failure = report.deletionsFailed {
+                    log.error("hq deletions sync failed: \(failure, privacy: .public)")
+                }
                 if !report.acknowledged.isEmpty || !report.rejected.isEmpty {
                     log.info("hq: \(report.acknowledged.count, privacy: .public) sent, \(report.rejected.count, privacy: .public) refused")
                 }
-                if !report.rejected.isEmpty { MeetingLibrary.shared.notifyChanged() }
-                if !report.needsReconnect {
-                    do {
-                        if !(try await uploader.syncDeletions()).isEmpty { MeetingLibrary.shared.notifyChanged() }
-                    } catch {
-                        log.error("hq deletions sync failed: \(String(describing: error), privacy: .public)")
-                    }
-                }
+                if !report.rejected.isEmpty || !report.deleted.isEmpty { MeetingLibrary.shared.notifyChanged() }
             } while syncAgain
             syncing = false
             refresh()

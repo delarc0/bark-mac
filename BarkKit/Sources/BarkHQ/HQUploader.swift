@@ -10,8 +10,12 @@ public actor HQUploader {
         public var rejected: [UUID] = []
         /// Failed for now; retried after the backoff.
         public var retrying: [UUID] = []
+        /// Deleted on this Mac because they were deleted in hq.
+        public var deleted: [UUID] = []
         /// hq answered 401: the token is gone and nothing more is sent until the user reconnects.
         public var needsReconnect = false
+        /// Why the deletions sync failed, for the log; it is tried again on the next sync.
+        public var deletionsFailed: String?
     }
 
     /// Delay before the next try after the nth failed attempt, then every 6 h.
@@ -25,8 +29,6 @@ public actor HQUploader {
     private let appVersion: String
     private let session: URLSession
     private let now: @Sendable () -> Date
-    private var draining = false
-    private var drainAgain = false
 
     public init(store: MeetingStore, settings: HQSettings, appVersion: String, session: URLSession = HQUploader.defaultSession(),
                 now: @escaping @Sendable () -> Date = { .now }) {
@@ -60,47 +62,69 @@ public actor HQUploader {
         ((try? store.pendingOutbox()) ?? []).compactMap(Self.retryDate).min()
     }
 
-    /// Sends every pending meeting whose backoff has passed, oldest first. A call while a drain runs
-    /// makes that drain go round once more and returns an empty report.
-    public func drain() async -> Report {
-        guard !draining else {
-            drainAgain = true
-            return Report()
+    /// Applies deletions made in hq first and sends the outbox after, so a meeting deleted in hq is
+    /// never pushed back to it.
+    public func sync() async -> Report {
+        var deleted: [UUID] = [], failure: String?
+        do {
+            deleted = try await syncDeletions()
+        } catch HQError.needsReconnect {
+            return Report(needsReconnect: true)
+        } catch {
+            failure = String(describing: error)
         }
-        draining = true
-        defer { draining = false }
-        var report = Report()
-        repeat {
-            drainAgain = false
-            guard let base = settings.baseURL, let token = settings.token(),
-                  let items = try? store.pendingOutbox() else { return report }
-            for item in items {
-                let id = item.meetingID, generation = item.generation
-                if let at = Self.retryDate(item), at > now() { continue }
-                // A false from the store means the meeting was queued again meanwhile: it stays pending.
-                switch await put(id, base: base, token: token) {
-                case .stored:
-                    if (try? store.outboxAcknowledged(id, generation: generation)) == true { report.acknowledged.append(id) }
-                case .revoked:
-                    settings.markNeedsReconnect()
-                    report.needsReconnect = true
-                    return report
-                case .rejected(let message):
-                    if (try? store.outboxRejected(id, generation: generation, message: message, at: now())) == true {
-                        report.rejected.append(id)
-                    }
-                case .retry(let message):
-                    if (try? store.outboxFailed(id, generation: generation, error: message, at: now())) == true {
-                        report.retrying.append(id)
-                    }
-                }
-            }
-        } while drainAgain
+        var report = await drain()
+        report.deleted = deleted + report.deleted
+        report.deletionsFailed = failure
         return report
     }
 
+    /// Sends every pending meeting whose backoff has passed, oldest first. Stops as soon as the user
+    /// disconnects or moves to another hq, so no request or answer of the old connection counts.
+    func drain() async -> Report {
+        var report = Report()
+        guard let base = settings.baseURL, let token = settings.token(),
+              let items = try? store.pendingOutbox() else { return report }
+        for item in items {
+            let id = item.meetingID, generation = item.generation
+            if let at = Self.retryDate(item), at > now() { continue }
+            guard isCurrent(base, token) else { return report }
+            let result = await put(id, base: base, token: token)
+            guard isCurrent(base, token) else { return report }
+            // A false from the store means the meeting was queued again meanwhile: it stays pending.
+            switch result {
+            case .stored:
+                if (try? store.outboxAcknowledged(id, generation: generation)) == true { report.acknowledged.append(id) }
+            case .revoked:
+                settings.markNeedsReconnect()
+                report.needsReconnect = true
+                return report
+            case .rejected(let message):
+                if (try? store.outboxRejected(id, generation: generation, message: message, at: now())) == true {
+                    report.rejected.append(id)
+                }
+            case .gone:
+                if (try? deleteFinished(id)) == true {
+                    report.deleted.append(id)
+                } else if (try? store.outboxFailed(id, generation: generation, error: "HTTP 410", at: now())) == true {
+                    report.retrying.append(id)
+                }
+            case .retry(let message):
+                if (try? store.outboxFailed(id, generation: generation, error: message, at: now())) == true {
+                    report.retrying.append(id)
+                }
+            }
+        }
+        return report
+    }
+
+    /// Still connected to the hq and token a round started with.
+    private func isCurrent(_ base: URL, _ token: String) -> Bool {
+        settings.baseURL == base && settings.token() == token
+    }
+
     private enum PutResult {
-        case stored, revoked, rejected(String), retry(String)
+        case stored, revoked, rejected(String), gone, retry(String)
     }
 
     private func put(_ id: UUID, base: URL, token: String) async -> PutResult {
@@ -123,15 +147,15 @@ public actor HQUploader {
         switch status {
         case 200, 201: return .stored
         case 401: return .revoked
+        case 410: return .gone
         case 413, 422: return .rejected(Self.serverMessage(data) ?? "HTTP \(status)")
         default: return .retry("HTTP \(status)")
         }
     }
 
-    /// Deletes on this Mac the meetings deleted in hq since the last sync and returns them. A meeting
-    /// still recording or transcribing is never deleted.
+    /// Deletes on this Mac the meetings deleted in hq since the last sync and returns them.
     @discardableResult
-    public func syncDeletions() async throws -> [UUID] {
+    func syncDeletions() async throws -> [UUID] {
         guard let base = settings.baseURL, let token = settings.token() else { throw HQError.notConnected }
         var components = URLComponents(url: base.appending(path: "api/bark/deletions"), resolvingAgainstBaseURL: false)!
         if let since = settings.deletionsSince {
@@ -140,6 +164,7 @@ public actor HQUploader {
         var request = Self.request(components.url!, token: token)
         request.httpMethod = "GET"
         let (data, status) = try await Self.send(request, in: session)
+        guard isCurrent(base, token) else { throw HQError.notConnected }
         if status == 401 {
             settings.markNeedsReconnect()
             throw HQError.needsReconnect
@@ -158,12 +183,17 @@ public actor HQUploader {
 
         var deleted: [UUID] = []
         for id in ids {
-            guard let meeting = try store.meeting(id), meeting.status == .done || meeting.status == .interrupted else { continue }
-            try store.delete(id)
-            deleted.append(id)
+            if try deleteFinished(id) { deleted.append(id) }
         }
         settings.deletionsSince = response.serverTime
         return deleted
+    }
+
+    /// A meeting still recording or transcribing is never deleted. False when it is not deleted.
+    private func deleteFinished(_ id: UUID) throws -> Bool {
+        guard let meeting = try store.meeting(id), meeting.status == .done || meeting.status == .interrupted else { return false }
+        try store.delete(id)
+        return true
     }
 
     private static func request(_ url: URL, token: String) -> URLRequest {
