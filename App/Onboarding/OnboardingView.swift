@@ -66,8 +66,6 @@ struct OnboardingView: View {
         }
         .frame(width: 560, height: 420)
         .tint(BarkPalette.lime)
-        .onAppear { model.startPolling() }
-        .onDisappear { model.stopPolling() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.refresh() }
     }
 

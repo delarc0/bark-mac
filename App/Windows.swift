@@ -61,10 +61,14 @@ final class OnboardingWindowController: AppWindowController {
             AppSettings.shared.onboardingCompleted = true
             OnboardingWindowController.shared.close()
         })
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak model] _ in
+            MainActor.assumeIsolated { model?.stopPolling() }
+        }
     }
 
     func present(at step: OnboardingModel.Step = .welcome) {
         model.step = step
+        model.startPolling()
         bringForward()
     }
 }
