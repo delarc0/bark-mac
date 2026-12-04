@@ -31,8 +31,6 @@ public struct DictationResult: Sendable {
 /// (Segmenter) and each closed segment is decoded as soon as it can be, serially and unprompted.
 /// finish() decodes the open tail and returns the cleaned text. Audio and text stay in memory.
 public actor DictationSession {
-    static let sampleRate = Segmenter.sampleRate
-
     private let transcriber: Transcriber
     private let gate: ForegroundGate
     private let id = UUID()
@@ -175,7 +173,7 @@ public actor DictationSession {
     private func decide(on speech: [Float]) async {
         if case .auto = choice, let top = try? await transcriber.detectLanguage(speech).first {
             detection = Detection(language: top.language, probability: top.probability,
-                                  audioSeconds: Double(speech.count) / Double(Self.sampleRate))
+                                  audioSeconds: Double(speech.count) / Double(Segmenter.sampleRate))
         }
         let decision = Routing.route(choice, detection: detection, remembered: await transcriber.remembered)
         await transcriber.remember(decision.remembered)
@@ -191,7 +189,7 @@ public actor DictationSession {
         let speech = segmenter.speechSeconds(range)
         let (result, redecoded) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: route.model, language: route.language)
         guard !cancelled else { return }
-        segments.append(DictationResult.Segment(audioSeconds: Double(range.count) / Double(Self.sampleRate),
+        segments.append(DictationResult.Segment(audioSeconds: Double(range.count) / Double(Segmenter.sampleRate),
                                                 speechSeconds: speech,
                                                 tokens: result?.tokens ?? 0,
                                                 redecoded: redecoded,

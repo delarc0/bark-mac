@@ -108,7 +108,6 @@ public actor Transcriber {
     public static let vadThreshold: Float = 0.5
     /// Uncapped, MLX's buffer cache adds ~2.5 GB to a meeting process with no latency win (tasks/bark2.md, Memory cap).
     public static let mlxCacheLimit = 256 * 1024 * 1024
-    static let sampleRate = 16_000
 
     /// One per process: a reload makes a new Transcriber while a meeting still decodes on the old one,
     /// and both must share the one MLX queue and the dictation-first gate.
@@ -204,7 +203,7 @@ public actor Transcriber {
     /// which compiles the Metal kernels and pages in the weights before the first dictation.
     private func warmUp(_ engine: Engine, language: String, _ priority: MLXWorker.Priority = .foreground) async throws {
         _ = try await worker.run(priority, timeout: Self.warmUpTimeout) {
-            try engine.transcribe([Float](repeating: 0, count: Self.sampleRate), language: language)
+            try engine.transcribe([Float](repeating: 0, count: Segmenter.sampleRate), language: language)
         }
     }
 
