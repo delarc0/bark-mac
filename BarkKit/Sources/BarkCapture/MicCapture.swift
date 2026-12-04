@@ -42,6 +42,10 @@ public final class MicCapture {
         }
     }
 
+    isolated deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+    }
+
     /// The latest buffer's peak, for the overlay's bars. 0 when not capturing.
     nonisolated public var level: Float { meter.level }
 
