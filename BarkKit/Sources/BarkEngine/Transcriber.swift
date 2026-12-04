@@ -108,7 +108,6 @@ public actor Transcriber {
     public static let vadThreshold: Float = 0.5
     /// Uncapped, MLX's buffer cache adds ~2.5 GB to a meeting process with no latency win (tasks/bark2.md, Memory cap).
     public static let mlxCacheLimit = 256 * 1024 * 1024
-    static let sampleRate = 16_000
 
     /// One per process: a reload makes a new Transcriber while a meeting still decodes on the old one,
     /// and both must share the one MLX queue and the dictation-first gate.
@@ -204,7 +203,7 @@ public actor Transcriber {
     /// which compiles the Metal kernels and pages in the weights before the first dictation.
     private func warmUp(_ engine: Engine, language: String, _ priority: MLXWorker.Priority = .foreground) async throws {
         _ = try await worker.run(priority, timeout: Self.warmUpTimeout) {
-            try engine.transcribe([Float](repeating: 0, count: Self.sampleRate), language: language)
+            try engine.transcribe([Float](repeating: 0, count: Segmenter.sampleRate), language: language)
         }
     }
 
@@ -245,20 +244,17 @@ public actor Transcriber {
     }
 
     /// A background decode first waits for open dictations to end, then queues behind any
-    /// dictation decode.
-    func transcribe(_ samples: [Float], on role: ModelRole, language: String, _ priority: MLXWorker.Priority = .foreground) async throws
-        -> Transcription {
+    /// dictation decode. It may run as long as a warm-up: MLX cannot be interrupted, so giving up
+    /// on a meeting's decode frees nothing and only loses its text. `timestamped` is the re-decode
+    /// with a seek loop, for a decode that stopped short.
+    func transcribe(_ samples: [Float], on role: ModelRole, language: String, timestamped: Bool = false,
+                    _ priority: MLXWorker.Priority = .foreground) async throws -> Transcription {
         if priority == .background { await gate.waitUntilClear() }
         guard let engine = engines[role] ?? engines[.general] else { throw TranscriberError.notStarted }
-        return try await worker.run(priority, timeout: Self.decodeTimeout) { try engine.transcribe(samples, language: language) }
-    }
-
-    /// The timestamped re-decode with a seek loop, for a decode that stopped short.
-    func transcribeTimestamped(_ samples: [Float], on role: ModelRole, language: String, _ priority: MLXWorker.Priority = .foreground)
-        async throws -> Transcription {
-        if priority == .background { await gate.waitUntilClear() }
-        guard let engine = engines[role] ?? engines[.general] else { throw TranscriberError.notStarted }
-        return try await worker.run(priority, timeout: Self.decodeTimeout) { try engine.transcribeTimestamped(samples, language: language) }
+        let timeout = priority == .background ? Self.warmUpTimeout : Self.decodeTimeout
+        return try await worker.run(priority, timeout: timeout) {
+            try timestamped ? engine.transcribeTimestamped(samples, language: language) : engine.transcribe(samples, language: language)
+        }
     }
 
     /// The decode policy for one segment: the plain decode, then the timestamped re-decode when it
@@ -269,7 +265,7 @@ public actor Transcriber {
                        _ priority: MLXWorker.Priority = .foreground) async -> (result: Transcription?, redecoded: Bool) {
         guard let plain = try? await transcribe(audio, on: role, language: language, priority) else { return (nil, false) }
         guard !Task.isCancelled, Truncation.isTruncated(speechSeconds: speechSeconds, tokens: plain.tokens, language: language),
-              let full = try? await transcribeTimestamped(audio, on: role, language: language, priority) else { return (plain, false) }
+              let full = try? await transcribe(audio, on: role, language: language, timestamped: true, priority) else { return (plain, false) }
         return (full, true)
     }
 

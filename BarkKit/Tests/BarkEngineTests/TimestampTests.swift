@@ -70,3 +70,11 @@ struct TimestampTests {
         #expect(mask[5] == 0)
     }
 }
+
+/// The temperature fallback re-decodes when the text compresses past 2.4: Whisper stuck in a loop.
+struct CompressionTests {
+    @Test func aLoopScoresOverTheFallbackThreshold() {
+        #expect(compressionRatio(String(repeating: " Thank you for watching.", count: 12)) > 2.4)
+        #expect(compressionRatio(" The quick brown fox jumps over the lazy dog, then naps in the warm afternoon sun.") < 2.4)
+    }
+}

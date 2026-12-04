@@ -96,8 +96,9 @@ public struct ModelStore: Sendable {
     }
 
     /// Downloads every file of the manifest that is missing or the wrong size: each to
-    /// <file>.partial, checked against its sha256 and size, then moved into place. `progress` gets
-    /// bytes done and total across the manifest.
+    /// <file>.partial, checked against its sha256 and size, then moved into place. A .partial left
+    /// by a failed attempt is continued, not restarted. `progress` gets bytes done and total
+    /// across the manifest.
     public func download(_ manifest: ModelManifest, progress: @escaping @Sendable (Int64, Int64) -> Void = { _, _ in }) async throws {
         let folder = folder(manifest.id)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -111,9 +112,10 @@ public struct ModelStore: Sendable {
                 continue
             }
             let partial = folder.appending(path: file.name + ".partial")
-            try? FileManager.default.removeItem(at: partial)
             let before = done
-            try await Downloader.fetch(file.url, to: partial) { bytes in progress(before + bytes, total) }
+            if (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int64) ?? 0 < file.size {
+                try await Downloader.fetch(file.url, to: partial) { bytes in progress(before + bytes, total) }
+            }
             let size = Int64(try partial.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1)
             let digest = try Self.sha256(of: partial)
             guard size == file.size, digest == file.sha256.lowercased() else {
@@ -137,52 +139,76 @@ public struct ModelStore: Sendable {
     }
 }
 
-/// One URLSession download into a given file, reporting bytes written.
-final class Downloader: NSObject, URLSessionDownloadDelegate, Sendable {
-    private let destination: URL
+/// One URLSession transfer appended to a given file as it arrives, so a dropped connection keeps
+/// what came: a file that already holds bytes asks for the rest, and is rewritten from the start
+/// when the server sends the whole file instead. Reports the bytes in the file.
+final class Downloader: NSObject, URLSessionDataDelegate, Sendable {
+    /// Tests add a stub URLProtocol here.
+    nonisolated(unsafe) static let configuration = URLSessionConfiguration.ephemeral
+    private let file: FileHandle
     private let progress: @Sendable (Int64) -> Void
-    private let state = Mutex<(continuation: CheckedContinuation<Void, Error>?, moveError: Error?)>((nil, nil))
+    private let state: Mutex<(continuation: CheckedContinuation<Void, Error>?, size: Int64, error: Error?)>
 
-    private init(destination: URL, progress: @escaping @Sendable (Int64) -> Void) {
-        self.destination = destination
+    private init(file: FileHandle, size: Int64, progress: @escaping @Sendable (Int64) -> Void) {
+        self.file = file
         self.progress = progress
+        state = Mutex((nil, size, nil))
     }
 
     static func fetch(_ url: URL, to destination: URL, progress: @escaping @Sendable (Int64) -> Void) async throws {
-        let delegate = Downloader(destination: destination, progress: progress)
-        let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
+        if !FileManager.default.fileExists(atPath: destination.path) {
+            FileManager.default.createFile(atPath: destination.path, contents: nil)
+        }
+        let file = try FileHandle(forWritingTo: destination)
+        defer { try? file.close() }
+        let size = Int64(try file.seekToEnd())
+        var request = URLRequest(url: url)
+        if size > 0 { request.setValue("bytes=\(size)-", forHTTPHeaderField: "Range") }
+        let delegate = Downloader(file: file, size: size, progress: progress)
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         try await withCheckedThrowingContinuation { continuation in
             delegate.state.withLock { $0.continuation = continuation }
-            session.downloadTask(with: url).resume()
+            session.dataTask(with: request).resume()
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        progress(totalBytesWritten)
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        let status = (response as? HTTPURLResponse)?.statusCode
+        if let status, !(200 ..< 300).contains(status) {
+            state.withLock { $0.error = EngineError(description: "HTTP \(status) for \(dataTask.originalRequest?.url?.absoluteString ?? "?")") }
+            return completionHandler(.cancel)
+        }
+        if status != 206 {
+            do {
+                try file.truncate(atOffset: 0)
+                state.withLock { $0.size = 0 }
+            } catch {
+                state.withLock { $0.error = error }
+                return completionHandler(.cancel)
+            }
+        }
+        completionHandler(.allow)
     }
 
-    // The temporary file is deleted when this returns, so it is moved here.
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        if let status = (downloadTask.response as? HTTPURLResponse)?.statusCode, !(200 ..< 300).contains(status) {
-            state.withLock { $0.moveError = EngineError(description: "HTTP \(status) for \(downloadTask.originalRequest?.url?.absoluteString ?? "?")") }
-            return
-        }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         do {
-            try FileManager.default.moveItem(at: location, to: destination)
+            try file.write(contentsOf: data)
+            progress(state.withLock { $0.size += Int64(data.count); return $0.size })
         } catch {
-            state.withLock { $0.moveError = error }
+            state.withLock { $0.error = error }
+            dataTask.cancel()
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let (continuation, moveError) = state.withLock { state in
+        let (continuation, failure) = state.withLock { state in
             defer { state.continuation = nil }
-            return (state.continuation, state.moveError)
+            return (state.continuation, state.error ?? error)
         }
-        if let error = error ?? moveError {
-            continuation?.resume(throwing: error)
+        if let failure {
+            continuation?.resume(throwing: failure)
         } else {
             continuation?.resume()
         }

@@ -57,6 +57,7 @@ final class Dictation {
             switch event {
             case .pressed: self?.pressed()
             case .released: self?.released()
+            case .cancelled: self?.released(cancelled: true)
             }
         }
     }
@@ -95,7 +96,6 @@ final class Dictation {
         pressedAt = start
         target = NSWorkspace.shared.frontmostApplication?.processIdentifier
         state = .recording
-        Sounds.shared.playStart()
         feeder = Task { [models, settings] in
             var pending = Pending()
             for await chunk in stream {
@@ -113,21 +113,27 @@ final class Dictation {
             return pending
         }
         hardStop = Task { [weak self] in
-            try? await Task.sleep(for: Self.maximumHold)
+            // The chime waits for the hold to count: a tap or a key combination makes no sound.
+            try? await Task.sleep(for: Self.minimumHold)
             guard !Task.isCancelled, let self, self.pressedAt == start else { return }
+            Sounds.shared.playStart()
+            try? await Task.sleep(for: Self.maximumHold - Self.minimumHold)
+            guard !Task.isCancelled, self.pressedAt == start else { return }
             self.log.warning("Maximum dictation length reached, stopping")
             self.released()
+            self.hotkey.resync()
         }
     }
 
-    private func released() {
+    /// `cancelled`: the hotkey was part of a key combination; finish discards it like a tap.
+    private func released(cancelled: Bool = false) {
         awaitingMicGrant = false
         guard state == .recording, let pressedAt, let feeder else { return }
         hardStop?.cancel()
         hardStop = nil
         self.pressedAt = nil
         self.feeder = nil
-        let held = ContinuousClock.now - pressedAt
+        let held = cancelled ? .zero : ContinuousClock.now - pressedAt
         let health = capture.stop()
         Task { await finish(feeder.value, held: held, health: health) }
     }
@@ -138,7 +144,7 @@ final class Dictation {
             state = .idle
         }
         guard held >= Self.minimumHold else {
-            log.info("Tap shorter than the minimum hold, ignored")
+            log.info("Tap shorter than the minimum hold, or a key combination, ignored")
             return discard()
         }
         switch health {
@@ -189,7 +195,10 @@ final class Dictation {
             if !lossy { onNothingHeard?() }
         } else {
             History.shared.add(result.text)
-            if let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target {
+            // With Bark itself in front (a window, or no window after an alert) only its own text fields take Cmd-V.
+            let pastable = target != ProcessInfo.processInfo.processIdentifier
+                || (NSApp.keyWindow?.firstResponder as? NSTextView)?.isEditable == true
+            if let target, NSWorkspace.shared.frontmostApplication?.processIdentifier == target, pastable {
                 Paste.paste(result.text)
             } else {
                 Paste.copy(result.text)

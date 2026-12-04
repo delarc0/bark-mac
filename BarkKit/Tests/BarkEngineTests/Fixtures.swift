@@ -18,7 +18,13 @@ enum Fixtures {
     }
     static var modelsInstalled: Bool { generalID != nil && vadInstalled }
     static var swedishID: String? { [ModelID.swedish8, ModelID.swedish].first(where: store.isInstalled) }
-    static var clipsInstalled: Bool { modelsInstalled && FileManager.default.fileExists(atPath: evalSets.path) }
+    /// Every set the tests read holds clips, and fleurs-en the ones they name: a partial eval folder skips.
+    static var clipsInstalled: Bool {
+        let named = ["1660", "1666", "1700"].allSatisfy { FileManager.default.fileExists(atPath: evalSets.appending(path: "fleurs-en/clips/\($0).wav").path) }
+        return modelsInstalled && named && ["fleurs-en", "fleurs-sv", "long-en", "long-sv"].allSatisfy { set in
+            ((try? FileManager.default.contentsOfDirectory(atPath: evalSets.appending(path: "\(set)/clips").path)) ?? []).contains { $0.hasSuffix(".wav") }
+        }
+    }
 
     /// One general-model transcriber for every test that needs one: the model is gigabytes.
     static let transcriber = Task<Transcriber, Error> {

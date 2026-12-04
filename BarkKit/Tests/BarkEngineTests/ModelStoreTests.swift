@@ -1,8 +1,10 @@
 @testable import BarkEngine
+import CryptoKit
 import Foundation
 import Synchronization
 import Testing
 
+@Suite(.serialized)
 struct ModelStoreTests {
     let root = FileManager.default.temporaryDirectory.appending(path: "bark-store-\(UUID().uuidString)")
 
@@ -59,22 +61,94 @@ struct ModelStoreTests {
         #expect(FileManager.default.fileExists(atPath: store.folder("test-model").appending(path: "config.json").path))
     }
 
-    @Test func manifestsCoverEveryModelOnThePlaceholder() {
+    @Test(arguments: [true, false])
+    func droppedDownloadContinuesWhereItStopped(serverSendsTheRest: Bool) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let body = Data((0 ..< 200_000).map { UInt8($0 % 251) })
+        let host = "\(UUID().uuidString.lowercased()).models.test"
+        Flaky.serve(body, host: host, sendsTheRest: serverSendsTheRest)
+        Downloader.configuration.protocolClasses = [Flaky.self]
+        let url = try #require(URL(string: "https://\(host)/weights.safetensors"))
+        let manifest = ModelManifest(id: "test-model", files: [.init(name: "weights.safetensors", url: url, sha256: sha256(body), size: Int64(body.count))])
+        let store = ModelStore(root: root.appending(path: "Models"))
+        await #expect(throws: URLError.self) { try await store.download(manifest) }
+        let partial = store.folder("test-model").appending(path: "weights.safetensors.partial")
+        #expect(try Data(contentsOf: partial) == body.prefix(Flaky.dropAt))
+        try await store.download(manifest)
+        #expect(try Data(contentsOf: store.folder("test-model").appending(path: "weights.safetensors")) == body)
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+        #expect(Flaky.ranges(host) == [nil, "bytes=\(Flaky.dropAt)-"])
+    }
+
+    func sha256(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// publish-models.sh --apply-urls moves only the 8-bit pair to Hugging Face.
+    @Test func manifestsCoverEveryModelAndOnlyThe8BitPairIsPublished() {
         #expect(Set(ModelManifest.all.map(\.id)) == [ModelID.swedish, ModelID.swedish8, ModelID.general, ModelID.general8])
         for manifest in ModelManifest.all {
+            let hosts: Set = manifest.id.hasSuffix("-8bit") ? ["models.invalid", "huggingface.co"] : ["models.invalid"]
             #expect(manifest.files.map(\.name).sorted() == ModelStore.files.sorted())
-            #expect(manifest.files.allSatisfy { $0.url.host() == "models.invalid" && $0.sha256.count == 64 })
+            #expect(manifest.files.allSatisfy { hosts.contains($0.url.host() ?? "") && $0.sha256.count == 64 }, "\(manifest.id)")
         }
     }
 
     /// Sizes only: hashing the installed gigabytes on every test run is too slow.
-    @Test(.enabled(if: Fixtures.store.isInstalled(ModelID.general)))
+    @Test(.enabled(if: ModelManifest.all.contains { Fixtures.store.isInstalled($0.id) }))
     func installedModelsMatchTheirManifests() throws {
         for manifest in ModelManifest.all where Fixtures.store.isInstalled(manifest.id) {
             for file in manifest.files {
                 let path = Fixtures.store.folder(manifest.id).appending(path: file.name).resolvingSymlinksInPath().path
                 #expect(try FileManager.default.attributesOfItem(atPath: path)[.size] as? Int64 == file.size)
             }
+        }
+    }
+}
+
+/// Serves a file on its host and drops the first request after `dropAt` bytes; later requests get
+/// the bytes from their Range header on (206), or the whole file (200) from a server without ranges.
+final class Flaky: URLProtocol, @unchecked Sendable {
+    static let dropAt = 70_000
+    private struct Served {
+        let body: Data
+        let sendsTheRest: Bool
+        var ranges: [String?] = []
+    }
+
+    private static let served = Mutex<[String: Served]>([:])
+
+    static func serve(_ body: Data, host: String, sendsTheRest: Bool) {
+        served.withLock { $0[host] = Served(body: body, sendsTheRest: sendsTheRest) }
+    }
+
+    static func ranges(_ host: String) -> [String?] { served.withLock { $0[host]?.ranges ?? [] } }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        served.withLock { $0[request.url?.host() ?? ""] != nil }
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let range = request.value(forHTTPHeaderField: "Range")
+        let (body, sendsTheRest, first) = Self.served.withLock { served in
+            served[url.host()!]!.ranges.append(range)
+            let entry = served[url.host()!]!
+            return (entry.body, entry.sendsTheRest, entry.ranges.count == 1)
+        }
+        let from = sendsTheRest ? range.flatMap { Int($0.dropFirst(6).dropLast()) } ?? 0 : 0
+        let response = HTTPURLResponse(url: url, statusCode: from > 0 ? 206 : 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if first {
+            client?.urlProtocol(self, didLoad: body.prefix(Self.dropAt))
+            // A real drop comes after the bytes have reached the delegate.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { self.client?.urlProtocol(self, didFailWithError: URLError(.timedOut)) }
+        } else {
+            client?.urlProtocol(self, didLoad: body.dropFirst(from))
+            client?.urlProtocolDidFinishLoading(self)
         }
     }
 }
