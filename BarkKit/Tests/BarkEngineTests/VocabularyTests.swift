@@ -30,8 +30,15 @@ struct VocabularyTests {
         #expect(throws: EngineError.self) { try Self.vocabulary(Self.toy.filter { $0 != "<|nospeech|>" }) }
     }
 
-    @Test(.enabled(if: Fixtures.store.isInstalled(ModelID.general) && Fixtures.store.isInstalled(ModelID.swedish)),
-          arguments: [ModelID.general, ModelID.swedish])
+    /// fp16 and 8-bit share one tokenizer.json, so whichever is installed checks it.
+    @Test(.enabled(if: Fixtures.generalID != nil)) func generalTokenizer() throws {
+        try whisperTokenizer(Fixtures.generalID!)
+    }
+
+    @Test(.enabled(if: Fixtures.swedishID != nil)) func swedishTokenizer() throws {
+        try whisperTokenizer(Fixtures.swedishID!)
+    }
+
     func whisperTokenizer(_ id: String) throws {
         let vocabulary = try Vocabulary(tokenizerJSON: Fixtures.store.folder(id).appending(path: "tokenizer.json"))
         #expect(vocabulary.eot == 50257 && vocabulary.sot == 50258 && vocabulary.noSpeech == 50363)
@@ -49,10 +56,15 @@ struct VocabularyTests {
 
     /// The committed fixture (eval/vocab_fixture.py): HF tokenizers ids for both tokenizers.
     /// Runs on whichever of fp16/8-bit is installed; both symlink the same tokenizer.json.
-    @Test(.enabled(if: Fixtures.generalID != nil), arguments: ["swedish", "general"])
-    func encodeParity(_ role: String) throws {
-        let ids = ["swedish": [ModelID.swedish8, ModelID.swedish], "general": [Fixtures.generalID!]]
-        guard let id = ids[role]!.first(where: Fixtures.store.isInstalled) else { return }
+    @Test(.enabled(if: Fixtures.generalID != nil)) func generalEncodeParity() throws {
+        try encodeParity("general", Fixtures.generalID!)
+    }
+
+    @Test(.enabled(if: Fixtures.swedishID != nil)) func swedishEncodeParity() throws {
+        try encodeParity("swedish", Fixtures.swedishID!)
+    }
+
+    func encodeParity(_ role: String, _ id: String) throws {
         struct Fixture: Decodable { let strings: [String]; let expected: [String: [[Int]]] }
         let url = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../../eval/vocabulary-encode.json").standardizedFileURL

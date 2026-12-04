@@ -84,16 +84,18 @@ struct ModelStoreTests {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    @Test func manifestsCoverEveryModelOnThePlaceholder() {
+    /// publish-models.sh --apply-urls moves only the 8-bit pair to Hugging Face.
+    @Test func manifestsCoverEveryModelAndOnlyThe8BitPairIsPublished() {
         #expect(Set(ModelManifest.all.map(\.id)) == [ModelID.swedish, ModelID.swedish8, ModelID.general, ModelID.general8])
         for manifest in ModelManifest.all {
+            let hosts: Set = manifest.id.hasSuffix("-8bit") ? ["models.invalid", "huggingface.co"] : ["models.invalid"]
             #expect(manifest.files.map(\.name).sorted() == ModelStore.files.sorted())
-            #expect(manifest.files.allSatisfy { $0.url.host() == "models.invalid" && $0.sha256.count == 64 })
+            #expect(manifest.files.allSatisfy { hosts.contains($0.url.host() ?? "") && $0.sha256.count == 64 }, "\(manifest.id)")
         }
     }
 
     /// Sizes only: hashing the installed gigabytes on every test run is too slow.
-    @Test(.enabled(if: Fixtures.store.isInstalled(ModelID.general)))
+    @Test(.enabled(if: ModelManifest.all.contains { Fixtures.store.isInstalled($0.id) }))
     func installedModelsMatchTheirManifests() throws {
         for manifest in ModelManifest.all where Fixtures.store.isInstalled(manifest.id) {
             for file in manifest.files {
