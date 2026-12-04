@@ -50,10 +50,10 @@ remaining_steps() {
   printf '  { gh api repos/%s/pages >/dev/null 2>&1 || gh api repos/%s/pages -X POST -f "source[branch]=gh-pages" -f "source[path]=/"; }\n' "$REPO" "$REPO"
 }
 
-# A release on placeholder or never-uploaded model URLs would update every user into an app that cannot
-# fetch a model, so every file the app's two default manifests download must answer.
+# A release whose models were never uploaded would update every user into an app that cannot fetch a
+# model, so every file the app's two default manifests download must answer.
 check_models() {
-  local model_ids model_code id repo names name url ok
+  local model_ids model_code id model name url ok
   model_ids=$(sed -nE 's/^ *static let (general|swedish) = ModelID\.([A-Za-z0-9]+)$/\2/p' App/Models.swift)
   model_code=$(grep -v '^[[:space:]]*//' BarkKit/Sources/BarkEngine/ModelStore.swift)
   if [ "$(echo "$model_ids" | grep -c .)" != 2 ]; then
@@ -61,29 +61,22 @@ check_models() {
     PREFLIGHT_OK=0
   fi
   for id in $model_ids; do
-    repo=$(sed -nE "s/.*manifest\(ModelID\.${id}, repo: \"([^\"]+)\".*/\1/p" <<<"$model_code")
-    if [ -z "$repo" ]; then
-      echo "  models: ${id} still on the placeholder URL - BarkKit/scripts/publish-models.sh, then --apply-urls"
-      PREFLIGHT_OK=0
-      continue
-    fi
-    names=$(awk -v open="manifest(ModelID.${id}, repo:" 'index($0, open) {on = 1; next} on && /\]\),/ {exit} on' <<<"$model_code" \
-      | sed -nE 's/^ *\("([^"]+)",.*/\1/p')
-    if [ -z "$names" ]; then
-      echo "  models: could not read ${id}'s files from ModelStore.swift"
+    model=$(sed -nE "s/^ *public static let ${id} = \"([^\"]+)\"$/\1/p" <<<"$model_code")
+    if [ -z "$model" ] || ! grep -q "manifest(ModelID\.${id}, published: true," <<<"$model_code"; then
+      echo "  models: ${id} is not marked published in ModelStore.swift - BarkKit/scripts/publish-models.sh --upload first"
       PREFLIGHT_OK=0
       continue
     fi
     ok=1
-    for name in $names; do
-      url="https://huggingface.co/${repo}/resolve/main/${name}"
+    for name in config.json weights.safetensors tokenizer.json; do
+      url="https://github.com/${REPO}/releases/download/model-${model}/${name}"
       if ! curl -fsIL --max-time 30 -o /dev/null "$url"; then
         echo "  models: ${id} not downloadable: ${url} - upload with BarkKit/scripts/publish-models.sh --upload"
         ok=0
         PREFLIGHT_OK=0
       fi
     done
-    if [ "$ok" = 1 ]; then bold "models: ${id} answers for every file on huggingface.co/${repo}"; fi
+    if [ "$ok" = 1 ]; then bold "models: ${id} answers for every file of the release model-${model}"; fi
   done
 }
 

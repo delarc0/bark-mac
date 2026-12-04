@@ -27,8 +27,9 @@ Library only: `cd BarkKit && swift build && swift test`.
 ## Models
 
 Models are MLX Whisper weights in `~/Library/Application Support/Bark/Models/<id>/`
-(`kb-whisper-large` and `whisper-large-v3`, 8-bit by default). They are not published yet;
-`BarkKit/scripts/dev-models.sh` links local eval conversions into that folder.
+(`kb-whisper-large` and `whisper-large-v3`, 8-bit by default). The app downloads the 8-bit pair
+from this repo's `model-<id>` releases; `BarkKit/scripts/dev-models.sh` links local eval
+conversions into that folder instead.
 
 ## Privacy
 

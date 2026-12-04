@@ -1,11 +1,10 @@
 #!/bin/bash
-# Publishes the two default Bark2 models (8-bit MLX conversions) to Hugging Face.
-#   --stage (default): assemble ~/Library/Application Support/Bark/publish/<repo>/ from the local
-#       models (hard links), plus a README model card, LICENSE (and NOTICE for KB), and manifest.json.
-#   --upload: refuses unless BARK_PUBLISH_GO=1 and `hf auth whoami` succeeds; creates the public
-#       repos and uploads the staged folders. Erik runs this, once, when he says go.
-#   --apply-urls [--target f] [--manifest f]: point the two 8-bit manifests in ModelStore.swift at
-#       the published Hugging Face URLs, checking size and sha256 against the staged manifest.
+# Publishes the two default Bark models (8-bit MLX conversions) as GitHub releases of the Bark repo,
+# one release per model, tag model-<id>; the app downloads the release's files (ModelStore.swift).
+#   --stage (default): assemble ~/Library/Application Support/Bark/publish/<id>/ from the local
+#       models (hard links), plus a README, LICENSE (and NOTICE for KB), and manifest.json.
+#   --upload: refuses unless BARK_PUBLISH_GO=1 and gh is signed in; creates the two releases and
+#       uploads the staged files. Run again to finish an upload that stopped.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -16,10 +15,8 @@ manifest_json="$publish/manifest.json"
 
 model_ids=(kb-whisper-large-8bit whisper-large-v3-8bit)
 
-repo_of() { case "$1" in
-  kb-whisper-large-8bit) echo "lab37/kb-whisper-large-mlx-8bit" ;;
-  whisper-large-v3-8bit) echo "lab37/whisper-large-v3-mlx-8bit" ;;
-  *) echo "unknown model $1" >&2; exit 1 ;; esac; }
+gh_repo="delarc0/bark-mac"
+tag_of() { echo "model-$1"; }
 
 license_of() { case "$1" in
   kb-whisper-large-8bit) echo "apache" ;;
@@ -28,19 +25,15 @@ license_of() { case "$1" in
 
 usage() {
   cat >&2 <<'EOF'
-usage: publish-models.sh [--stage] | --upload | --apply-urls [--target <ModelStore.swift>] [--manifest <manifest.json>]
+usage: publish-models.sh [--stage] | --upload
 EOF
 }
 
 mode="stage"
-target="$repo_root/BarkKit/Sources/BarkEngine/ModelStore.swift"
 while [ $# -gt 0 ]; do
   case "$1" in
     --stage) mode="stage" ;;
     --upload) mode="upload" ;;
-    --apply-urls) mode="apply" ;;
-    --target) target="$2"; shift ;;
-    --manifest) manifest_json="$2"; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -293,7 +286,7 @@ EOF
 
 kb_notice() {
   cat <<'EOF'
-This repository contains an MLX conversion of kb-whisper-large, developed by
+This release contains an MLX conversion of kb-whisper-large, developed by
 KBLab at the National Library of Sweden
 (https://huggingface.co/KBLab/kb-whisper-large) and licensed under the Apache
 License, Version 2.0. The conversion is published by LAB37 for the Bark app.
@@ -303,16 +296,7 @@ EOF
 # Card for the KB repo. Uses globals set by stage_model.
 write_card_kb() {
   cat > "$STAGE/README.md" <<EOF
----
-license: apache-2.0
-tags:
-  - whisper
-  - mlx
-  - speech-recognition
-  - swedish
----
-
-# kb-whisper-large-mlx-8bit
+# kb-whisper-large-8bit
 
 MLX conversion of [KBLab/kb-whisper-large](https://huggingface.co/KBLab/kb-whisper-large),
 quantized to 8-bit (group 64). This is the Swedish model of
@@ -354,15 +338,7 @@ EOF
 # Card for the large-v3 repo. Uses globals set by stage_model.
 write_card_v3() {
   cat > "$STAGE/README.md" <<EOF
----
-license: mit
-tags:
-  - whisper
-  - mlx
-  - speech-recognition
----
-
-# whisper-large-v3-mlx-8bit
+# whisper-large-v3-8bit
 
 MLX conversion of [openai/whisper-large-v3](https://huggingface.co/openai/whisper-large-v3),
 quantized to 8-bit (group 64). This is the general (non-Swedish) model of
@@ -401,10 +377,9 @@ EOF
 
 stage_model() {
   local id="$1"
-  local repo srcdir
-  repo="$(repo_of "$id")"
+  local srcdir
   srcdir="$store/$id"
-  STAGE="$publish/${repo#*/}"
+  STAGE="$publish/$id"
 
   for f in config.json weights.safetensors tokenizer.json; do
     [ -f "$srcdir/$f" ] || { echo "missing $srcdir/$f" >&2; exit 1; }
@@ -429,7 +404,7 @@ stage_model() {
     mit) mit_license > "$STAGE/LICENSE"; write_card_v3 ;;
   esac
 
-  local url="https://huggingface.co/$repo/resolve/main"
+  local url="https://github.com/$gh_repo/releases/download/$(tag_of "$id")"
   FILES_JSON="$(cat <<EOF
         { "name": "config.json", "size": $SIZE_CONFIG, "sha256": "$SHA_CONFIG", "url": "$url/config.json" },
         { "name": "weights.safetensors", "size": $SIZE_WEIGHTS, "sha256": "$SHA_WEIGHTS", "url": "$url/weights.safetensors" },
@@ -439,7 +414,7 @@ EOF
   MODEL_JSON="$(cat <<EOF
     {
       "id": "$id",
-      "repo": "$repo",
+      "tag": "$(tag_of "$id")",
       "license": "$(license_of "$id")",
       "files": [
 $FILES_JSON
@@ -448,7 +423,7 @@ $FILES_JSON
 EOF
 )"
 
-  echo "staged $repo at $STAGE"
+  echo "staged $id at $STAGE"
   for f in config.json weights.safetensors tokenizer.json README.md LICENSE; do
     printf '  %-20s %12s bytes\n' "$f" "$(size_of "$STAGE/$f")"
   done
@@ -480,22 +455,8 @@ do_stage() {
   } > "$manifest_json"
   echo "wrote $manifest_json"
 
-  cat <<EOF
-
---upload would, with BARK_PUBLISH_GO=1 and a valid hf login:
-EOF
-  for id in "${model_ids[@]}"; do
-    local repo
-    repo="$(repo_of "$id")"
-    cat <<EOF
-  hf repos create $repo --public
-  hf upload $repo "$publish/${repo#*/}" .
-EOF
-  done
-  cat <<EOF
-then rewrite the app's download URLs:
-  BarkKit/scripts/publish-models.sh --apply-urls
-EOF
+  echo
+  echo "--upload, with BARK_PUBLISH_GO=1, creates the releases $(tag_of "${model_ids[0]}") and $(tag_of "${model_ids[1]}") on github.com/$gh_repo"
 }
 
 do_upload() {
@@ -503,131 +464,34 @@ do_upload() {
     echo "refusing: publishing needs BARK_PUBLISH_GO=1 (Erik's go)" >&2
     exit 1
   fi
-  if ! command -v hf >/dev/null 2>&1; then
-    echo "refusing: no hf CLI found (pip install huggingface_hub, then hf auth login)" >&2
-    exit 1
-  fi
-
-  local who
-  if ! who="$(hf auth whoami 2>&1)"; then
-    echo "refusing: 'hf auth whoami' failed; log in first (hf auth login):" >&2
-    echo "$who" >&2
-    exit 1
-  fi
-  echo "authenticated: $who"
-
+  gh auth status >/dev/null 2>&1 || { echo "refusing: gh is not signed in (gh auth login)" >&2; exit 1; }
   [ -f "$manifest_json" ] || { echo "no staged manifest at $manifest_json; run --stage first" >&2; exit 1; }
 
-  local id repo stage f
+  local id tag stage f files
   for id in "${model_ids[@]}"; do
-    repo="$(repo_of "$id")"
-    stage="$publish/${repo#*/}"
+    tag="$(tag_of "$id")"
+    stage="$publish/$id"
+    files=()
     for f in config.json weights.safetensors tokenizer.json README.md LICENSE; do
       [ -f "$stage/$f" ] || { echo "incomplete staging: missing $stage/$f; rerun --stage" >&2; exit 1; }
+      files+=("$stage/$f")
     done
     if [ "$(license_of "$id")" = "apache" ]; then
       [ -f "$stage/NOTICE" ] || { echo "incomplete staging: missing $stage/NOTICE; rerun --stage" >&2; exit 1; }
+      files+=("$stage/NOTICE")
     fi
-    echo "creating public repo $repo"
-    hf repos create --public "$repo" || echo "repo create failed (it may already exist); upload will verify access"
-    echo "uploading $stage -> $repo"
-    hf upload "$repo" "$stage" .
+    # Never "latest": that stays the newest Bark itself.
+    if ! gh release view "$tag" --repo "$gh_repo" >/dev/null 2>&1; then
+      echo "creating release $tag"
+      gh release create "$tag" --repo "$gh_repo" --title "Model: $id" --notes-file "$stage/README.md" --latest=false
+    fi
+    echo "uploading $stage -> $tag"
+    gh release upload "$tag" "${files[@]}" --repo "$gh_repo" --clobber
   done
-
-  cat <<EOF
-
-published. next steps:
-  BarkKit/scripts/publish-models.sh --apply-urls
-  cd BarkKit && swift build && swift test
-EOF
-}
-
-do_apply() {
-  [ -f "$manifest_json" ] || { echo "no staged manifest at $manifest_json; run --stage first" >&2; exit 1; }
-  [ -f "$target" ] || { echo "no such target: $target" >&2; exit 1; }
-  python3 - "$target" "$manifest_json" <<'PY'
-import json
-import re
-import sys
-
-target, manifest_path = sys.argv[1], sys.argv[2]
-by_id = {m["id"]: m for m in json.load(open(manifest_path))["models"]}
-enum_of = {"kb-whisper-large-8bit": "swedish8", "whisper-large-v3-8bit": "general8"}
-
-src = open(target).read()
-out = src
-
-old_comment = """    // shortcut: no published model repo yet, fill in when Erik publishes. Every manifest URL is
-    // built on this placeholder, so a download fails until it is replaced."""
-new_comment = """    // The fp16 pair has no published repo, so its URLs stay on this placeholder and an fp16
-    // download fails until it is replaced. The 8-bit defaults pass their Hugging Face repo."""
-if out.count(old_comment) != 1:
-    sys.exit("anchor not found: unpublishedBaseURL comment")
-out = out.replace(old_comment, new_comment)
-
-old_helper = r"""    static func manifest(_ id: String, _ files: [(name: String, size: Int64, sha256: String)]) -> ModelManifest {
-        ModelManifest(id: id, files: files.map {
-            File(name: $0.name, url: unpublishedBaseURL.appending(path: "\(id)/\($0.name)"), sha256: $0.sha256, size: $0.size)
-        })
-    }"""
-new_helper = r"""    static func manifest(_ id: String, repo: String? = nil, _ files: [(name: String, size: Int64, sha256: String)]) -> ModelManifest {
-        ModelManifest(id: id, files: files.map { file in
-            let url = repo.map { URL(string: "https://huggingface.co/\($0)/resolve/main/\(file.name)")! }
-                ?? unpublishedBaseURL.appending(path: "\(id)/\(file.name)")
-            return File(name: file.name, url: url, sha256: file.sha256, size: file.size)
-        })
-    }"""
-if out.count(old_helper) != 1:
-    sys.exit("anchor not found: manifest helper")
-out = out.replace(old_helper, new_helper)
-
-def swift_int(n):
-    s = str(n)
-    parts = []
-    while s:
-        parts.append(s[-3:])
-        s = s[:-3]
-    return "_".join(reversed(parts))
-
-for model_id, enum_name in enum_of.items():
-    m = by_id.get(model_id)
-    if m is None:
-        sys.exit(f"no {model_id} in {manifest_path}")
-    old_open = f"manifest(ModelID.{enum_name}, ["
-    new_open = f'manifest(ModelID.{enum_name}, repo: "{m["repo"]}", ['
-    if out.count(old_open) != 1:
-        sys.exit(f"anchor not found: {old_open}")
-    out = out.replace(old_open, new_open)
-    start = out.index(new_open) + len(new_open)
-    end = out.index("]),", start)
-    block = out[start:end]
-    files = {f["name"]: f for f in m["files"]}
-
-    def rewrite(match):
-        name, size, sha = match.group(1), int(match.group(2).replace("_", "")), match.group(3)
-        f = files.get(name)
-        if f is None:
-            sys.exit(f"{model_id}: {name} not in the staged manifest")
-        if f["size"] != size or f["sha256"] != sha:
-            sys.exit(f"{model_id}/{name}: ModelStore.swift has size {size}, sha256 {sha}; "
-                     f"the staged manifest has {f['size']}, {f['sha256']}. Restage and reconcile first.")
-        return f'("{name}", {swift_int(f["size"])}, "{f["sha256"]}")'
-
-    block, n = re.subn(r'\("([^"]+)", ([\d_]+), "([0-9a-f]{64})"\)', rewrite, block)
-    if n != 3:
-        sys.exit(f"{model_id}: expected 3 file tuples, found {n}")
-    out = out[:start] + block + out[end:]
-
-open(target, "w").write(out)
-for model_id in enum_of:
-    m = by_id[model_id]
-    print(f"{model_id}: urls -> https://huggingface.co/{m['repo']}/resolve/main, sizes and sha256 verified against the manifest")
-print(f"rewrote {target}")
-PY
+  echo "published. scripts/release.sh --check requests every file."
 }
 
 case "$mode" in
   stage) do_stage ;;
   upload) do_upload ;;
-  apply) do_apply ;;
 esac

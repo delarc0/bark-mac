@@ -296,8 +296,9 @@ Each one bit Bark once. Each gets a test or an eval case.
 - Go to publish the two default models (KB-Whisper: Apache 2.0 with NOTICE
   crediting KBLab; large-v3: MIT). Staged under `~/Library/Application
   Support/Bark/publish/` with checksums verified against ModelStore.swift;
-  publishing is `BARK_PUBLISH_GO=1 BarkKit/scripts/publish-models.sh --upload`
-  then `--apply-urls`. Gates P1.
+  publishing is `BARK_PUBLISH_GO=1 BarkKit/scripts/publish-models.sh --upload`.
+  Gates P1. (2026-12-04: published as GitHub releases `model-<id>` of the Bark
+  repo, not on Hugging Face: no extra account, same host as the app download.)
 - Which hq receives meetings (the lab-hq rebuild is the likely home; its
   `/api/bark` endpoints are not built yet, `tasks/bark-hq-api.md` is the
   contract).

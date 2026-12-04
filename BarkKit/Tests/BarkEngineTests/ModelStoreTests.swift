@@ -61,6 +61,15 @@ struct ModelStoreTests {
         #expect(FileManager.default.fileExists(atPath: store.folder("test-model").appending(path: "config.json").path))
     }
 
+    /// The real thing, 1.6 GB from GitHub, so it only runs when asked: BARK_DOWNLOAD_TEST=1 swift test.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BARK_DOWNLOAD_TEST"] == "1"))
+    func aPublishedModelDownloadsAndVerifies() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ModelStore(root: root)
+        try await store.download(try #require(ModelManifest.all.first { $0.id == ModelID.general8 }))
+        #expect(store.isInstalled(ModelID.general8))
+    }
+
     @Test(arguments: [true, false])
     func droppedDownloadContinuesWhereItStopped(serverSendsTheRest: Bool) async throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -84,13 +93,14 @@ struct ModelStoreTests {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// publish-models.sh --apply-urls moves only the 8-bit pair to Hugging Face.
+    /// Only the 8-bit pair is published, as GitHub releases of the Bark repo.
     @Test func manifestsCoverEveryModelAndOnlyThe8BitPairIsPublished() {
         #expect(Set(ModelManifest.all.map(\.id)) == [ModelID.swedish, ModelID.swedish8, ModelID.general, ModelID.general8])
         for manifest in ModelManifest.all {
-            let hosts: Set = manifest.id.hasSuffix("-8bit") ? ["models.invalid", "huggingface.co"] : ["models.invalid"]
+            let base = manifest.id.hasSuffix("-8bit")
+                ? "https://github.com/delarc0/bark-mac/releases/download/model-\(manifest.id)/" : "https://models.invalid/bark/\(manifest.id)/"
             #expect(manifest.files.map(\.name).sorted() == ModelStore.files.sorted())
-            #expect(manifest.files.allSatisfy { hosts.contains($0.url.host() ?? "") && $0.sha256.count == 64 }, "\(manifest.id)")
+            #expect(manifest.files.allSatisfy { $0.url.absoluteString == base + $0.name && $0.sha256.count == 64 }, "\(manifest.id)")
         }
     }
 

@@ -37,9 +37,10 @@ public enum ModelID {
 }
 
 extension ModelManifest {
-    // shortcut: no published model repo yet, fill in when Erik publishes. Every manifest URL is
-    // built on this placeholder, so a download fails until it is replaced.
+    // The fp16 pair is not published: its URLs stay on this placeholder and its download fails.
     public static let unpublishedBaseURL = URL(string: "https://models.invalid/bark")!
+    /// The 8-bit defaults are the files of the Bark repo's releases model-<id> (scripts/publish-models.sh).
+    public static let publishedBaseURL = URL(string: "https://github.com/delarc0/bark-mac/releases/download")!
 
     /// Checksums of the local conversions dev-models.sh installs; publishing uploads exactly these.
     public static let all: [ModelManifest] = [
@@ -48,7 +49,7 @@ extension ModelManifest {
             ("weights.safetensors", 3_083_280_590, "9e43496e226b98e418a6b0063407ed07fdcf78189793858a682566754340f862"),
             ("tokenizer.json", 3_931_383, "d06d0c877b5143ccdcb761407d5650b18a6afc33f9261fcb7e0dd44acbc1c262"),
         ]),
-        manifest(ModelID.swedish8, [
+        manifest(ModelID.swedish8, published: true, [
             ("config.json", 342, "5b01488ca81d15986a4298672891f71d7fe7b850fba001380c0050bb55b0e01f"),
             ("weights.safetensors", 1_644_895_663, "5010c3ad9ba735567004081d1f852d1bd5b6884f21c3cc702c096a16d58f2b2f"),
             ("tokenizer.json", 3_931_383, "d06d0c877b5143ccdcb761407d5650b18a6afc33f9261fcb7e0dd44acbc1c262"),
@@ -58,16 +59,17 @@ extension ModelManifest {
             ("weights.safetensors", 3_083_275_757, "005ebcab7856d650f7a38b2c800eed8db62ab9c5c03e5155be5ff859a01e0bec"),
             ("tokenizer.json", 2_480_617, "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca"),
         ]),
-        manifest(ModelID.general8, [
+        manifest(ModelID.general8, published: true, [
             ("config.json", 342, "5b01488ca81d15986a4298672891f71d7fe7b850fba001380c0050bb55b0e01f"),
             ("weights.safetensors", 1_644_890_702, "18a98e89d86e32a7f89e710c9f50ef6ea4069c659c402d3daa353034e2e302c6"),
             ("tokenizer.json", 2_480_617, "6d8cbd7cd0d8d5815e478dac67b85a26bbe77c1f5e0c6d76d1ce2abc0e5f21ca"),
         ]),
     ]
 
-    static func manifest(_ id: String, _ files: [(name: String, size: Int64, sha256: String)]) -> ModelManifest {
-        ModelManifest(id: id, files: files.map {
-            File(name: $0.name, url: unpublishedBaseURL.appending(path: "\(id)/\($0.name)"), sha256: $0.sha256, size: $0.size)
+    static func manifest(_ id: String, published: Bool = false, _ files: [(name: String, size: Int64, sha256: String)]) -> ModelManifest {
+        let base = published ? publishedBaseURL.appending(path: "model-\(id)") : unpublishedBaseURL.appending(path: id)
+        return ModelManifest(id: id, files: files.map {
+            File(name: $0.name, url: base.appending(path: $0.name), sha256: $0.sha256, size: $0.size)
         })
     }
 }
