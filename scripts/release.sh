@@ -30,6 +30,43 @@ fail() {
   exit 1
 }
 
+# A release on placeholder or never-uploaded model URLs would update every user into an app that cannot
+# fetch a model, so every file the app's two default manifests download must answer.
+check_models() {
+  local model_ids model_code id repo names name url ok
+  model_ids=$(sed -nE 's/^ *static let (general|swedish) = ModelID\.([A-Za-z0-9]+)$/\2/p' App/Models.swift)
+  model_code=$(grep -v '^[[:space:]]*//' BarkKit/Sources/BarkEngine/ModelStore.swift)
+  if [ "$(echo "$model_ids" | grep -c .)" != 2 ]; then
+    echo "  models: could not read the app's model ids from App/Models.swift"
+    PREFLIGHT_OK=0
+  fi
+  for id in $model_ids; do
+    repo=$(sed -nE "s/.*manifest\(ModelID\.${id}, repo: \"([^\"]+)\".*/\1/p" <<<"$model_code")
+    if [ -z "$repo" ]; then
+      echo "  models: ${id} still on the placeholder URL - BarkKit/scripts/publish-models.sh, then --apply-urls"
+      PREFLIGHT_OK=0
+      continue
+    fi
+    names=$(awk -v open="manifest(ModelID.${id}, repo:" 'index($0, open) {on = 1; next} on && /\]\),/ {exit} on' <<<"$model_code" \
+      | sed -nE 's/^ *\("([^"]+)",.*/\1/p')
+    if [ -z "$names" ]; then
+      echo "  models: could not read ${id}'s files from ModelStore.swift"
+      PREFLIGHT_OK=0
+      continue
+    fi
+    ok=1
+    for name in $names; do
+      url="https://huggingface.co/${repo}/resolve/main/${name}"
+      if ! curl -fsIL --max-time 30 -o /dev/null "$url"; then
+        echo "  models: ${id} not downloadable: ${url} - upload with BarkKit/scripts/publish-models.sh --upload"
+        ok=0
+        PREFLIGHT_OK=0
+      fi
+    done
+    if [ "$ok" = 1 ]; then bold "models: ${id} answers for every file on huggingface.co/${repo}"; fi
+  done
+}
+
 preflight() {
   step "Preflight"
   [ -f project.yml ] || fail "project.yml not found (script must live in scripts/ under the repo root)"
@@ -57,22 +94,7 @@ preflight() {
     echo "  gh: NOT authenticated (gh auth login)"
     PREFLIGHT_OK=0
   fi
-  # A release on the placeholder model URLs would update every user into an app that cannot fetch a model.
-  local model_ids model_code id
-  model_ids=$(sed -nE 's/^ *static let (general|swedish) = ModelID\.([A-Za-z0-9]+)$/\2/p' App/Models.swift)
-  model_code=$(grep -v '^[[:space:]]*//' BarkKit/Sources/BarkEngine/ModelStore.swift)
-  if [ "$(echo "$model_ids" | grep -c .)" != 2 ]; then
-    echo "  models: could not read the app's model ids from App/Models.swift"
-    PREFLIGHT_OK=0
-  fi
-  for id in $model_ids; do
-    if grep -qE "manifest\(ModelID\.${id}, repo: \"[^\"]+\"" <<<"$model_code"; then
-      bold "models: ${id} downloads from its published repo"
-    else
-      echo "  models: ${id} still on the placeholder URL - BarkKit/scripts/publish-models.sh, then --apply-urls"
-      PREFLIGHT_OK=0
-    fi
-  done
+  check_models
   if [ -n "$(git status --porcelain)" ]; then
     echo "  git: working tree DIRTY - commit or stash first, releases must be reproducible"
     PREFLIGHT_OK=0
