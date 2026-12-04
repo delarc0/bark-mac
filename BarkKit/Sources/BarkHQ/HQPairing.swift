@@ -37,6 +37,8 @@ public final class HQPairing: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var pending: Pending?
+    /// Bumped by cancel, so an exchange already on its way stores nothing.
+    private var cancellations = 0
 
     public init(settings: HQSettings, scheme: String = "bark", session: URLSession = HQUploader.defaultSession(),
                 now: @escaping @Sendable () -> Date = { .now }) {
@@ -68,7 +70,10 @@ public final class HQPairing: @unchecked Sendable {
 
     /// Forgets the pending pairing: an approval that arrives after a Disconnect connects nothing.
     public func cancel() {
-        lock.withLock { pending = nil }
+        lock.withLock {
+            pending = nil
+            cancellations += 1
+        }
     }
 
     public func isCallback(_ url: URL) -> Bool {
@@ -90,7 +95,9 @@ public final class HQPairing: @unchecked Sendable {
         let claimed = try claim(nonce)
         guard HQSettings.validatedBase(base) == claimed.base, settings.baseURL == claimed.base else { throw HQPairingError.baseMismatch }
         guard Self.isValidToken(code) else { throw HQPairingError.invalidCode }
+        let started = lock.withLock { cancellations }
         let token = try await exchange(code, verifier: claimed.verifier, base: claimed.base)
+        guard lock.withLock({ cancellations }) == started else { throw HQPairingError.noPairingPending }
         guard Self.isValidToken(token) else { throw HQPairingError.invalidToken }
         guard settings.baseURL == claimed.base else { throw HQPairingError.baseMismatch }
         try settings.storeToken(token, for: claimed.base)

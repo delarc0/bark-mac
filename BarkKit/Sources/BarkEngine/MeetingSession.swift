@@ -239,16 +239,13 @@ public actor MeetingSession {
             _ = await transcriber.swedishReady()
             swedishSettled = true
         }
-        let model = await transcriber.available(role)
-        // Read before the decode: the model can be swapped while it runs.
-        let modelID = await transcriber.modelID(model)
-        let (result, redecoded) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: model, language: language, .background)
+        let (result, redecoded, model) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: role, language: language, .background)
         let rate = Double(Segmenter.sampleRate)
         let start = Double(origin + range.lowerBound) / rate
         do {
-            if let result {
+            if let result, let model {
                 try store.addSegment(Segment(stream: stream, start: start, end: Double(origin + range.upperBound) / rate,
-                                             text: result.text, model: modelID, language: language,
+                                             text: result.text, model: model, language: language,
                                              redecoded: redecoded), to: id)
                 committed += 1
             } else {

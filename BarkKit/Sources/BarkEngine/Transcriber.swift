@@ -249,24 +249,36 @@ public actor Transcriber {
     /// with a seek loop, for a decode that stopped short.
     func transcribe(_ samples: [Float], on role: ModelRole, language: String, timestamped: Bool = false,
                     _ priority: MLXWorker.Priority = .foreground) async throws -> Transcription {
+        try await decode(samples, on: role, language: language, timestamped: timestamped, priority).0
+    }
+
+    /// The decode with the id of the model it ran on. Both are picked once the gate opens: Swedish
+    /// can be switched on or off while a decode waits or runs.
+    private func decode(_ samples: [Float], on role: ModelRole, language: String, timestamped: Bool = false,
+                        _ priority: MLXWorker.Priority) async throws -> (Transcription, model: String) {
         if priority == .background { await gate.waitUntilClear() }
-        guard let engine = engines[role] ?? engines[.general] else { throw TranscriberError.notStarted }
+        let used = available(role)
+        guard let engine = engines[used] else { throw TranscriberError.notStarted }
+        let model = modelID(used)
         let timeout = priority == .background ? Self.warmUpTimeout : Self.decodeTimeout
-        return try await worker.run(priority, timeout: timeout) {
+        let result = try await worker.run(priority, timeout: timeout) {
             try timestamped ? engine.transcribeTimestamped(samples, language: language) : engine.transcribe(samples, language: language)
         }
+        return (result, model)
     }
 
     /// The decode policy for one segment: the plain decode, then the timestamped re-decode when it
     /// stopped short (BarkCore Truncation). A cancelled calling task skips the re-decode. A nil
-    /// result means the decode timed out or threw. Meetings and the speaker pass decode in the
-    /// background, behind dictation.
+    /// result means the decode timed out or threw; `model` is the id of the model the result came
+    /// from. Meetings and the speaker pass decode in the background, behind dictation.
     func decodeSegment(_ audio: [Float], speechSeconds: Double, on role: ModelRole, language: String,
-                       _ priority: MLXWorker.Priority = .foreground) async -> (result: Transcription?, redecoded: Bool) {
-        guard let plain = try? await transcribe(audio, on: role, language: language, priority) else { return (nil, false) }
+                       _ priority: MLXWorker.Priority = .foreground) async -> (result: Transcription?, redecoded: Bool, model: String?) {
+        guard let (plain, model) = try? await decode(audio, on: role, language: language, priority) else { return (nil, false, nil) }
         guard !Task.isCancelled, Truncation.isTruncated(speechSeconds: speechSeconds, tokens: plain.tokens, language: language),
-              let full = try? await transcribe(audio, on: role, language: language, timestamped: true, priority) else { return (plain, false) }
-        return (full, true)
+              let (full, fullModel) = try? await decode(audio, on: role, language: language, timestamped: true, priority) else {
+            return (plain, false, model)
+        }
+        return (full, true, fullModel)
     }
 
     /// Detection always runs on the general model: KB is a Swedish fine-tune and no fair judge.

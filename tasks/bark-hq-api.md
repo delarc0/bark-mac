@@ -202,8 +202,8 @@ Responses:
 | `422` | Invalid, permanently (`error` says why). | Same as `413`. |
 | `5xx`, any other status, no answer | Temporary. | Retries that meeting after 1 min, 5 min, 30 min, 2 h, then every 6 h. |
 
-The meeting stays on the Mac whatever the answer; Bark only marks it
-acknowledged. hq should accept bodies of at least 10 MB (a 90-minute
+Except on `410`, the meeting stays on the Mac whatever the answer; Bark
+only marks it acknowledged. hq should accept bodies of at least 10 MB (a 90-minute
 meeting is well under 1 MB).
 
 ## 3. Deletions

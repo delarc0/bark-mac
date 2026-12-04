@@ -83,7 +83,7 @@ final class MeetingRecorder {
 
     /// `callApp` is the call an offer was accepted for; otherwise the plan follows `nextMode`.
     func start(callApp: CallApp? = nil) {
-        guard state == .idle else { return }
+        guard state == .idle, !quitting else { return }
         let processes = AudioApps.running()
         let offered = callApp.map { CallApps.processes(of: $0, in: processes).map(\.pid) } ?? []
         // An offer accepted after its call ended falls back to the usual pick.
@@ -105,12 +105,10 @@ final class MeetingRecorder {
 
     /// The work that finishes the current meeting, started if needed; one still starting is dropped. nil when idle.
     func finishForQuit() -> Task<Void, Never>? {
+        quitting = true
         switch state {
         case .recording: return stop()
-        case .finishing: return lifecycle
-        case .starting:
-            quitting = true
-            return lifecycle
+        case .finishing, .starting: return lifecycle
         case .idle: return nil
         }
     }

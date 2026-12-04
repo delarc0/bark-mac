@@ -187,7 +187,7 @@ public actor DictationSession {
         let start = clock.now
         let (range, audio) = segmenter.takeFirst()
         let speech = segmenter.speechSeconds(range)
-        let (result, redecoded) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: route.model, language: route.language)
+        let (result, redecoded, _) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: route.model, language: route.language)
         guard !cancelled else { return }
         segments.append(DictationResult.Segment(audioSeconds: Double(range.count) / Double(Segmenter.sampleRate),
                                                 speechSeconds: speech,

@@ -35,19 +35,19 @@ fail() {
 # After the release commit a rerun stops at "appcast already has X", so a failure prints what is left, ready to paste.
 remaining_steps() {
   local wt="build/ghpages-wt"
-  printf '\033[1;31mPUBLISH INCOMPLETE:\033[0m the "Release %s" commit exists; do not rerun release.sh. Paste what is left:\n' "$VERSION"
-  printf '  cd %q\n' "$PWD"
-  [ "$PUB_STEP" -le 1 ] && printf '  git push origin main\n'
-  [ "$PUB_STEP" -le 2 ] && printf '  gh release create %q %q %q --repo %q --title %q --notes %q\n' \
+  printf '\033[1;31mPUBLISH INCOMPLETE:\033[0m the "Release %s" commit exists; do not rerun release.sh. Paste what is left (it stops at the first step that fails):\n' "$VERSION"
+  printf '  cd %q &&\n' "$PWD"
+  [ "$PUB_STEP" -le 1 ] && printf '  git push origin main &&\n'
+  [ "$PUB_STEP" -le 2 ] && printf '  gh release create %q %q %q --repo %q --title %q --notes %q &&\n' \
     "v${VERSION}" "$DMG" "$ZIP" "$REPO" "Bark ${VERSION}" "$NOTES"
   if [ "$PUB_STEP" -le 3 ]; then
-    printf '  rm -rf %s && git worktree prune\n' "$wt"
-    printf '  git fetch origin gh-pages && git worktree add --detach %s FETCH_HEAD\n' "$wt"
-    printf '  cp distribution/appcast.xml %s/appcast.xml && touch %s/.nojekyll\n' "$wt" "$wt"
-    printf '  git -C %s add appcast.xml .nojekyll && git -C %s commit -m %q\n' "$wt" "$wt" "appcast: Bark ${VERSION}"
-    printf '  git -C %s push origin HEAD:refs/heads/gh-pages && git worktree remove --force %s\n' "$wt" "$wt"
+    printf '  rm -rf %s && git worktree prune &&\n' "$wt"
+    printf '  git fetch origin gh-pages && git worktree add --detach %s FETCH_HEAD &&\n' "$wt"
+    printf '  cp distribution/appcast.xml %s/appcast.xml && touch %s/.nojekyll &&\n' "$wt" "$wt"
+    printf '  git -C %s add appcast.xml .nojekyll && git -C %s commit -m %q &&\n' "$wt" "$wt" "appcast: Bark ${VERSION}"
+    printf '  git -C %s push origin HEAD:refs/heads/gh-pages && git worktree remove --force %s &&\n' "$wt" "$wt"
   fi
-  printf '  gh api repos/%s/pages >/dev/null 2>&1 || gh api repos/%s/pages -X POST -f "source[branch]=gh-pages" -f "source[path]=/"\n' "$REPO" "$REPO"
+  printf '  { gh api repos/%s/pages >/dev/null 2>&1 || gh api repos/%s/pages -X POST -f "source[branch]=gh-pages" -f "source[path]=/"; }\n' "$REPO" "$REPO"
 }
 
 # A release on placeholder or never-uploaded model URLs would update every user into an app that cannot

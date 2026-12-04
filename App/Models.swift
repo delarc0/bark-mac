@@ -119,6 +119,8 @@ final class Models {
             }
             download = nil
             load()
+            // A model switched on meanwhile; a failed download waits for the user's retry.
+            if downloadError == nil { downloadMissing() }
         }
     }
 

@@ -89,6 +89,19 @@ struct HQPairingTests {
         #expect(server.requests.count == 1)
     }
 
+    @Test func aDisconnectDuringTheExchangeStoresNothing() async throws {
+        let (test, server, pairing) = try paired()
+        defer { test.cleanUp() }
+        let good = callback(nonce: query(try pairing.begin(deviceName: "Mac"), "nonce"), base: server.base.absoluteString)
+        let answer = Data(try Fixture.text("token-response-v1.json").utf8)
+        server.respond { _, _ in
+            pairing.cancel()
+            return (200, answer)
+        }
+        await #expect(throws: HQPairingError.noPairingPending) { try await pairing.complete(good) }
+        #expect(test.tokens.all.isEmpty && test.settings.status == .notConnected)
+    }
+
     @Test func rejectsACallbackWithNoPairingPending() async throws {
         let (test, server, pairing) = try paired()
         defer { test.cleanUp() }
