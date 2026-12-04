@@ -125,7 +125,7 @@ private struct NotebookSidebar: View {
             ForEach(model.groups) { group in
                 Section {
                     ForEach(group.rows) { row in
-                        NotebookRow(row: row, recording: model.isRecording(row.meeting))
+                        NotebookRow(row: row, title: model.displayTitle(for: row.meeting), recording: model.isRecording(row.meeting))
                             .tag(row.id)
                     }
                 } header: {
@@ -191,12 +191,13 @@ private struct CalendarConnectRow: View {
 
 private struct NotebookRow: View {
     let row: NotebookModel.Row
+    let title: String
     let recording: Bool
 
     var body: some View {
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(displayTitle)
+                Text(title)
                     .lineLimit(1)
                     .foregroundStyle(Color(nsColor: .labelColor))
                 HStack(spacing: 5) {
@@ -226,12 +227,6 @@ private struct NotebookRow: View {
             }
         }
         .padding(.vertical, 3)
-    }
-
-    private var displayTitle: String {
-        if let title = row.meeting.title, !title.isEmpty { return title }
-        if let preview = row.preview, !preview.isEmpty { return preview }
-        return row.meeting.startedAt.formatted(.dateTime.weekday(.wide).hour().minute())
     }
 }
 
