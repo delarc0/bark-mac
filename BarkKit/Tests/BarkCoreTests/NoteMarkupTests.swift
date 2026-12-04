@@ -4,6 +4,16 @@ import Testing
 
 private func length(_ text: String) -> Int { (text as NSString).length }
 
+private extension NoteMarkup.Edit {
+    func apply(to text: String) -> String {
+        let result = NSMutableString(string: text)
+        for change in changes.sorted(by: { $0.range.location > $1.range.location }) {
+            result.replaceCharacters(in: change.range, with: change.replacement)
+        }
+        return result as String
+    }
+}
+
 struct NoteMarkupLineTests {
     @Test func classifiesHeadingsBulletsAndCheckboxes() {
         let text = "  # Heading\r\n## Sub\n- item\n* other\n  - [x] done\n  [ ] open\nplain"

@@ -40,14 +40,6 @@ public enum NoteMarkup {
             self.changes = changes
             self.selection = selection
         }
-
-        public func apply(to text: String) -> String {
-            let result = NSMutableString(string: text)
-            for change in changes.sorted(by: { $0.range.location > $1.range.location }) {
-                result.replaceCharacters(in: change.range, with: change.replacement)
-            }
-            return result as String
-        }
     }
 
     public static func lines(in text: String) -> [Line] {
