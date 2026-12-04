@@ -153,4 +153,18 @@ struct GoogleAuthTests {
         #expect(try tokens.token() == nil)
         #expect(await !auth.isConnected)
     }
+
+    /// Writes to the login keychain, so it only runs when asked: BARK_KEYCHAIN_TEST=1 swift test.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["BARK_KEYCHAIN_TEST"] == "1"))
+    func keychainRoundTrip() throws {
+        let keychain = KeychainRefreshTokenStore(service: "se.lab37.bark.google.test.\(UUID().uuidString.lowercased())")
+        defer { try? keychain.deleteToken() }
+        #expect(try keychain.token() == nil)
+        try keychain.setToken("refresh-one")
+        try keychain.setToken("refresh-two")
+        #expect(try keychain.token() == "refresh-two")
+        try keychain.deleteToken()
+        try keychain.deleteToken()
+        #expect(try keychain.token() == nil)
+    }
 }

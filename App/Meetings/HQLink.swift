@@ -13,6 +13,11 @@ final class HQLink {
     static let defaultBase = "https://hq.lab37.io"
     /// `bark`, or `bark-dev` in a Debug build, so two Barks on one Mac never take each other's callback.
     static let scheme = Bundle.main.infoDictionary?["BarkHQURLScheme"] as? String ?? "bark"
+    #if DEBUG
+    static let keychainService = HQSettings.keychainService + ".dev"
+    #else
+    static let keychainService = HQSettings.keychainService
+    #endif
 
     private(set) var status: HQSettings.Status = .off
     private(set) var host: String?
@@ -33,7 +38,7 @@ final class HQLink {
     @ObservationIgnored private let log = Logger(subsystem: "se.lab37.bark.mac", category: "HQ")
 
     init(store: MeetingStore?) {
-        let settings = HQSettings()
+        let settings = HQSettings(tokens: KeychainTokenStore(service: Self.keychainService))
         self.settings = settings
         self.store = store
         pairing = HQPairing(settings: settings, scheme: Self.scheme)

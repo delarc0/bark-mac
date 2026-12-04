@@ -28,13 +28,16 @@ public protocol CalendarTokenStore: Sendable {
 
 /// One generic password in the login keychain.
 public struct KeychainRefreshTokenStore: CalendarTokenStore {
-    public static let service = "se.lab37.bark.google"
+    public static let defaultService = "se.lab37.bark.google"
     static let account = "refresh-token"
+    public let service: String
 
-    public init() {}
+    public init(service: String = KeychainRefreshTokenStore.defaultService) {
+        self.service = service
+    }
 
     private var query: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service, kSecAttrAccount as String: Self.account]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: Self.account]
     }
 
     public func token() throws -> String? {

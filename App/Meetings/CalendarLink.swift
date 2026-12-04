@@ -21,6 +21,12 @@ final class CalendarLink {
     /// A meeting start never waits longer than this for the calendar.
     static let matchTimeout: TimeInterval = 5
     static let offerTimeout: TimeInterval = 3
+    /// Bark Dev keeps its own token, so it never signs the shipping Bark out.
+    #if DEBUG
+    static let keychainService = KeychainRefreshTokenStore.defaultService + ".dev"
+    #else
+    static let keychainService = KeychainRefreshTokenStore.defaultService
+    #endif
 
     private(set) var status: Status = .off
     private(set) var connecting = false
@@ -38,7 +44,7 @@ final class CalendarLink {
         GoogleClient(id: Bundle.main.infoDictionary?["BarkGoogleClientID"] as? String ?? "")
     }
 
-    init(client: GoogleClient? = CalendarLink.bundledClient, tokens: any CalendarTokenStore = KeychainRefreshTokenStore(),
+    init(client: GoogleClient? = CalendarLink.bundledClient, tokens: any CalendarTokenStore = KeychainRefreshTokenStore(service: CalendarLink.keychainService),
          defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let client {
