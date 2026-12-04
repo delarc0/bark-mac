@@ -26,7 +26,7 @@ final class NotebookModel {
         var id: String {
             switch self {
             case .segment(let segment): "s\(segment.id ?? 0)"
-            case .gap(let gap): "g\(gap.at)\(gap.reason)"
+            case .gap(let gap): "g\(gap.id)"
             }
         }
 

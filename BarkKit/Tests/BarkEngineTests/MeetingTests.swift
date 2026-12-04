@@ -155,7 +155,8 @@ struct MeetingTests {
         weak var dying = session
         session = nil
         try await waitFor { dying == nil }
-        #expect(try store.gaps(id) == [Gap(at: Double(clip.count) / 16_000, reason: "sleep")])
+        let gaps = try store.gaps(id)
+        #expect(gaps.map(\.at) == [Double(clip.count) / 16_000] && gaps.map(\.reason) == ["sleep"])
         // Speech up to the end of the clip is one open segment: nothing was committed.
         #expect(try store.segments(id).isEmpty)
 

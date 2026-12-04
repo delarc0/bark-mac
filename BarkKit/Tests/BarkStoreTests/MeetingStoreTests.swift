@@ -64,7 +64,12 @@ struct MeetingStoreTests {
         try store.setNotes(meeting.id, "ask about pricing\nsend deck", at: start.addingTimeInterval(5))
         #expect(try store.notes(meeting.id) == Notes(body: "ask about pricing\nsend deck", updatedAt: start.addingTimeInterval(5)))
         try store.addGap(meeting.id, at: 30, reason: "sleep")
-        #expect(try store.gaps(meeting.id) == [Gap(at: 30, reason: "sleep")])
+        // The me and them streams can each fail a decode at the same moment: every gap keeps its own id.
+        try store.addGap(meeting.id, at: 30, reason: "decode failed")
+        try store.addGap(meeting.id, at: 30, reason: "decode failed")
+        let gaps = try store.gaps(meeting.id)
+        #expect(gaps.map(\.at) == [30, 30, 30] && gaps.map(\.reason) == ["sleep", "decode failed", "decode failed"])
+        #expect(Set(gaps.map(\.id)).count == 3)
 
         try store.delete(meeting.id)
         #expect(try store.meeting(meeting.id) == nil)
