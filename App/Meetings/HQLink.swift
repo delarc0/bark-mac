@@ -11,6 +11,8 @@ import os
 final class HQLink {
     /// LAB37's hq, used when the address field is left empty.
     static let defaultBase = "https://hq.lab37.io"
+    /// `bark`, or `bark-dev` in a Debug build, so two Barks on one Mac never take each other's callback.
+    static let scheme = Bundle.main.infoDictionary?["BarkHQURLScheme"] as? String ?? "bark"
 
     private(set) var status: HQSettings.Status = .off
     private(set) var host: String?
@@ -32,7 +34,7 @@ final class HQLink {
     init(store: MeetingStore?) {
         let settings = HQSettings()
         self.settings = settings
-        pairing = HQPairing(settings: settings)
+        pairing = HQPairing(settings: settings, scheme: Self.scheme)
         let info = Bundle.main.infoDictionary
         let version = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
         uploader = store.map { HQUploader(store: $0, settings: settings, appVersion: version) }
@@ -47,7 +49,7 @@ final class HQLink {
         host = settings.baseURL?.host()
     }
 
-    /// Opens hq's approval page in the browser; hq answers through bark://hq-connected. The address
+    /// Opens hq's approval page in the browser; hq answers through <scheme>://hq-connected. The address
     /// is stored only here, on the user's tap, so nothing is contacted before it.
     func connect() {
         let typed = baseText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -68,20 +70,22 @@ final class HQLink {
         }
     }
 
-    /// The bark://hq-connected callback. False when the URL is not one.
+    /// The <scheme>://hq-connected callback. False when the URL is not one.
     func handle(_ url: URL) -> Bool {
-        guard HQPairing.isCallback(url) else { return false }
+        guard pairing.isCallback(url) else { return false }
         awaitingApproval = false
-        do {
-            try pairing.complete(url)
-            problem = nil
-            log.info("Connected to hq")
-            refresh()
-            sync()
-        } catch {
-            log.error("Pairing callback refused: \(String(describing: error), privacy: .public)")
-            problem = "Connecting to hq did not finish. Click Connect to hq to try again."
-            refresh()
+        Task {
+            do {
+                try await pairing.complete(url)
+                problem = nil
+                log.info("Connected to hq")
+                refresh()
+                sync()
+            } catch {
+                log.error("Pairing callback refused: \(String(describing: error), privacy: .public)")
+                problem = "Connecting to hq did not finish. Click Connect to hq to try again."
+                refresh()
+            }
         }
         return true
     }

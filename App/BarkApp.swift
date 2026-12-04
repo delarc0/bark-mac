@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
     }
 
-    /// hq's pairing callback, bark://hq-connected. Settings opens on the result.
+    /// hq's pairing callback, <own scheme>://hq-connected; any other URL is ignored. Settings opens on it.
     @objc private func openURL(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
         guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
               let url = URL(string: text), MeetingLibrary.shared.hq.handle(url) else { return }

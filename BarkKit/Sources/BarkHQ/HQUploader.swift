@@ -116,7 +116,7 @@ public actor HQUploader {
         request.httpBody = body
         let data: Data, status: Int
         do {
-            (data, status) = try await send(request)
+            (data, status) = try await Self.send(request, in: session)
         } catch {
             return .retry(Self.describe(error))
         }
@@ -139,7 +139,7 @@ public actor HQUploader {
         }
         var request = Self.request(components.url!, token: token)
         request.httpMethod = "GET"
-        let (data, status) = try await send(request)
+        let (data, status) = try await Self.send(request, in: session)
         if status == 401 {
             settings.markNeedsReconnect()
             throw HQError.needsReconnect
@@ -175,7 +175,7 @@ public actor HQUploader {
     }
 
     /// Redirects are not followed, so the token only ever goes to the base URL the user paired with.
-    private func send(_ request: URLRequest) async throws -> (Data, Int) {
+    static func send(_ request: URLRequest, in session: URLSession) async throws -> (Data, Int) {
         let (bytes, response) = try await session.bytes(for: request, delegate: NoRedirects.shared)
         guard let http = response as? HTTPURLResponse else { throw HQError.transport("not an HTTP response") }
         var data = Data()
@@ -189,7 +189,7 @@ public actor HQUploader {
         return (data, http.statusCode)
     }
 
-    private static func describe(_ error: any Error) -> String {
+    static func describe(_ error: any Error) -> String {
         if let error = error as? URLError { return "network error \(error.code.rawValue)" }
         if let error = error as? HQError { return "\(error)" }
         return "request failed"
