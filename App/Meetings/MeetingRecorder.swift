@@ -221,9 +221,10 @@ final class MeetingRecorder {
         self.session = nil
         plan = nil
         do {
-            let result = try await session.finish()
+            let result = try await session.finish(archiving: false)
             log.info("Meeting \(session.id, privacy: .public) done: \(result.segments, privacy: .public) segments, \(result.finishToDone, format: .fixed(precision: 2), privacy: .public) s to done")
-            library.diarize()
+            // Compressing a long meeting takes a while; the next meeting need not wait for it.
+            library.archive(session.id)
         } catch {
             // Left transcribing: the next launch recovers it from its audio.
             log.error("Meeting \(session.id, privacy: .public) did not finish: \(String(describing: error), privacy: .public)")

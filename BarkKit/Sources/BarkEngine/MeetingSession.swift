@@ -116,10 +116,10 @@ public actor MeetingSession {
     }
 
     /// Stops the meeting: decodes every stream's tail, marks the meeting done and queues it for hq,
-    /// then compresses its audio.
+    /// then compresses its audio unless `archiving` is false (the caller runs MeetingStore.archiveAudio).
     @discardableResult
-    public func finish() async throws -> MeetingResult {
-        try await finish(endedAt: .now)
+    public func finish(archiving: Bool = true) async throws -> MeetingResult {
+        try await finish(endedAt: .now, archiving: archiving)
     }
 
     /// Finishes a meeting a crash or quit left recording or transcribing (MeetingStore.unfinished):
@@ -160,7 +160,7 @@ public actor MeetingSession {
         }
     }
 
-    private func finish(endedAt: Date) async throws -> MeetingResult {
+    private func finish(endedAt: Date, archiving: Bool = true) async throws -> MeetingResult {
         precondition(!released, "finish() runs once")
         released = true
         let clock = ContinuousClock()
@@ -188,11 +188,13 @@ public actor MeetingSession {
         try store.finish(id, endedAt: endedAt)
         let done = clock.now
         var archive: Double?
-        do {
-            try store.archiveAudio(id)
-            archive = (clock.now - done).seconds
-        } catch {
-            log.error("archiving meeting \(self.id, privacy: .public) failed, PCM kept: \(String(describing: error), privacy: .public)")
+        if archiving {
+            do {
+                try store.archiveAudio(id)
+                archive = (clock.now - done).seconds
+            } catch {
+                log.error("archiving meeting \(self.id, privacy: .public) failed, PCM kept: \(String(describing: error), privacy: .public)")
+            }
         }
         return MeetingResult(segments: committed, finishToDone: (done - stop).seconds, archiveSeconds: archive)
     }
