@@ -90,8 +90,11 @@ struct HQUploaderTests {
 
     @Test func contractDocumentShowsTheFixtures() throws {
         let contract = try String(contentsOf: Fixture.contract, encoding: .utf8)
-        for name in ["meeting-v1.json", "deletions-v1.json"] {
-            #expect(contract.contains(try Fixture.text(name).trimmingCharacters(in: .whitespacesAndNewlines)), "\(name)")
+        for name in ["meeting-v1.json", "deletions-v1.json", "token-request-v1.json", "token-response-v1.json"] {
+            // The pairing examples sit inside a numbered list, indented three spaces.
+            let text = try Fixture.text(name).trimmingCharacters(in: .whitespacesAndNewlines)
+            let indented = text.replacingOccurrences(of: "\n", with: "\n   ")
+            #expect(contract.contains(text) || contract.contains(indented), "\(name)")
         }
     }
 

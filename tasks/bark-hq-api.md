@@ -13,50 +13,98 @@ fixtures drift apart. A future Windows client follows the same contract.
   query. It is `https` always (`http://localhost` only for a dev server).
   Bark sends nothing anywhere until a base URL is set; it is empty by default.
 - Every API request carries `Authorization: Bearer <device token>`,
-  `Accept: application/json` and `Bark-API-Version: 1`. A breaking change
+  `Accept: application/json` and `Bark-API-Version: 1` (the token exchange
+  in section 1 is the one request without a token). A breaking change
   gets a new version number; hq keeps serving v1 while v1 clients exist.
 - Bark does not follow redirects on API requests (the token must only ever
   reach `{base}`); a 3xx is treated as a temporary failure.
 - Meeting ids are UUIDs. Bark sends them lowercase; hq should compare them
   case-insensitively.
 - Times are ISO 8601 in UTC. Bark sends whole seconds
-  (`2026-10-15T09:00:00Z`). Segment and gap times are seconds from the
-  meeting's `started_at`, millisecond precision.
+  (`2026-10-15T09:00:00Z`). Segment and gap times are seconds of recorded
+  audio from the meeting's `started_at`, millisecond precision. Nothing is
+  recorded while the Mac sleeps, so times after a `sleep` gap run behind the
+  wall clock by the length of that sleep.
 - Error bodies are `{"error": "<message for the user>"}`. Bark shows the
   first 500 characters, control characters removed.
 
 ## 1. Pairing (zero typing)
 
+The device token never travels in a URL: any app can register a URL scheme,
+so the callback carries a one-time code that only the Bark that started the
+pairing can exchange (PKCE, RFC 7636, S256).
+
 1. The user clicks "Connect to hq" in Bark. Bark makes a fresh nonce (32
-   random bytes, 64 lowercase hex characters) and opens in the browser:
+   random bytes, 64 lowercase hex characters) and a fresh verifier (32
+   random bytes as base64url without padding, 43 characters), and opens in
+   the browser:
 
    ```
-   {base}/bark/connect?device=<device name>&nonce=<nonce>
+   {base}/bark/connect?device=<device name>&nonce=<nonce>&challenge=<challenge>&scheme=<scheme>
    ```
 
    `device` is the Mac's name, percent-encoded (for example
-   `device=Erik%E2%80%99s%20MacBook%20Pro`), for display only.
+   `device=Erik%E2%80%99s%20MacBook%20Pro`), for display only. `challenge`
+   is the SHA-256 of the verifier's ASCII bytes as base64url without padding
+   (43 characters). `scheme` is the URL scheme of the Bark that asked:
+   `bark`, or `bark-dev` for a development build, so two Barks on one Mac
+   never take each other's callback. hq refuses any other value and treats a
+   missing one as `bark`.
 2. hq signs the user in if needed and asks them to approve the device,
    showing the device name.
-3. On approval hq creates a device token for this user and this device and
-   redirects the browser to:
+3. On approval hq creates the device for this user, makes a one-time code
+   bound to the challenge, and redirects the browser to:
 
    ```
-   bark://hq-connected?token=<device token>&nonce=<same nonce>&base=<base URL>
+   <scheme>://hq-connected?code=<code>&nonce=<same nonce>&base=<base URL>
    ```
 
    Every value percent-encoded. `nonce` is echoed exactly as received.
    `base` is hq's own base URL exactly as defined above (Bark refuses the
    callback when it differs from the base it opened).
 4. On deny, hq shows a message and does not redirect.
+5. Bark exchanges the code for the device token:
+
+   ```
+   POST {base}/api/bark/token
+   Content-Type: application/json
+   Bark-API-Version: 1
+   ```
+
+   No `Authorization` header. Body:
+
+   ```json
+   {
+     "code": "lhc_3q2-7wEAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRo",
+     "verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+   }
+   ```
+
+   Answer `200`:
+
+   ```json
+   {
+     "token": "lhb_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+   }
+   ```
+
+   hq answers `401` for a code it does not know, has already seen, or made
+   more than 10 minutes ago, and for a verifier whose SHA-256 is not the
+   challenge. A code works once: any exchange attempt uses it up, right or
+   wrong. On anything but `200` Bark drops the pairing and the user starts
+   over; it does not retry the exchange.
 
 Bark accepts a callback only for a pairing it started in the last 10
 minutes, only with that pairing's nonce, and only once.
 
+Code: opaque to Bark, 1 to 1024 characters, visible ASCII only (no spaces),
+at least 128 bits of randomness. hq stores only a hash of it.
+
 Device token:
 - Opaque to Bark. 1 to 1024 characters, visible ASCII only (no spaces);
   at least 128 bits of randomness. Bark refuses any other token.
-- One token per device. hq stores only a hash of it.
+- One token per device. hq stores only a hash of it. It exists outside that
+  hash only in the answer to the exchange.
 - Revocable in hq (a list of the user's devices with a revoke action).
   Every request with a revoked or unknown token gets `401`.
 - Bark keeps it in the macOS Keychain and never logs it.
@@ -149,6 +197,7 @@ Responses:
 |--------|---------|-----------|
 | `200` or `201` | Stored (`201` for a new meeting, `200` for a replace). The body is ignored. | Marks the meeting acknowledged. |
 | `401` | Token revoked or unknown. | Stops all uploads, asks the user to reconnect. |
+| `410` | This meeting was deleted in hq. hq never stores a deleted id again. | Deletes the meeting on the Mac, as in section 3 (never one still recording). |
 | `413` | Too large, permanently. | Marks the meeting failed with the `error` message; no automatic retry. |
 | `422` | Invalid, permanently (`error` says why). | Same as `413`. |
 | `5xx`, any other status, no answer | Temporary. | Retries that meeting after 1 min, 5 min, 30 min, 2 h, then every 6 h. |
@@ -159,7 +208,9 @@ meeting is well under 1 MB).
 
 ## 3. Deletions
 
-Deleting a meeting in hq deletes it on the Mac.
+Deleting a meeting in hq deletes it on the Mac. On every sync Bark asks for
+deletions first and uploads after, so a meeting deleted in hq is not pushed
+back; the `410` in section 2 covers a deletion made in between.
 
 ```
 GET {base}/api/bark/deletions?since=<server_time from the previous answer>
