@@ -5,7 +5,8 @@ import os
 /// Press and release of the hotkey, from a listen-only session event tap (never swallows keys).
 @MainActor
 final class HotkeyMonitor {
-    enum Event { case pressed, released }
+    /// `cancelled`: another key went down while a modifier hotkey was held, so it was a key combination.
+    enum Event { case pressed, released, cancelled }
 
     var onEvent: ((Event) -> Void)?
     private(set) var isHeld = false
@@ -33,8 +34,9 @@ final class HotkeyMonitor {
         stop()
         guard Self.isTrusted else { return false }
         self.hotkey = hotkey
-        let types: [CGEventType] = hotkey.mask == 0 && hotkey.keyCode != CGKeyCode(kVK_CapsLock)
-            ? [.keyDown, .keyUp] : [.flagsChanged]
+        let isCapsLock = hotkey.keyCode == CGKeyCode(kVK_CapsLock)
+        let types: [CGEventType] = isCapsLock ? [.flagsChanged]
+            : hotkey.mask == 0 ? [.keyDown, .keyUp] : [.flagsChanged, .keyDown]
         let mask = types.reduce(CGEventMask(0)) { $0 | CGEventMask(1) << $1.rawValue }
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                           eventsOfInterest: mask, callback: { _, type, event, refcon in
@@ -85,12 +87,24 @@ final class HotkeyMonitor {
             } else {
                 set(held: flags & hotkey.mask != 0)
             }
+        case .keyDown where isHeld && hotkey.mask != 0 && keyCode != hotkey.keyCode:
+            // Once per hold: the modifier's release that follows finds nothing held.
+            isHeld = false
+            onEvent?(.cancelled)
         case .keyDown where keyCode == hotkey.keyCode && !isRepeat:
             set(held: true)
         case .keyUp where keyCode == hotkey.keyCode:
             set(held: false)
         default:
             break
+        }
+    }
+
+    /// After a forced stop: a release the tap never saw must not swallow the next press. Caps Lock's
+    /// held state is a toggle the key state cannot confirm.
+    func resync() {
+        if isHeld, hotkey.keyCode != CGKeyCode(kVK_CapsLock), !CGEventSource.keyState(.combinedSessionState, key: hotkey.keyCode) {
+            set(held: false)
         }
     }
 
