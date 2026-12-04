@@ -119,6 +119,23 @@ final class MeetingLibrary {
         }
     }
 
+    /// Compresses a finished meeting's audio in the background, then finds its speakers. Cut short
+    /// by a quit, the PCM is kept and archiveLeftovers redoes it at the next launch.
+    func archive(_ id: UUID) {
+        guard let store else { return }
+        let log = log
+        Task {
+            await Task.detached {
+                do {
+                    try store.archiveAudio(id)
+                } catch {
+                    log.error("Archiving meeting \(id, privacy: .public) failed, PCM kept: \(String(describing: error), privacy: .public)")
+                }
+            }.value
+            diarize()
+        }
+    }
+
     /// A speaker pass or a recovery cut short by quitting runs again at the next launch.
     func willTerminate() {
         UserDefaults.standard.removeObject(forKey: Self.recoveringKey)

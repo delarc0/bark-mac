@@ -60,8 +60,14 @@ public actor MeetingSession {
         try await transcriber.checkLanguage(language)
         let meeting = try store.createMeeting(language: language, mode: mode, title: title)
         var files: [MeetingStream: Stream] = [:]
-        for stream in streams {
-            files[stream] = Stream(origin: 0, writer: try PCMWriter(url: store.rawAudio(meeting.id, stream)))
+        do {
+            for stream in streams {
+                files[stream] = Stream(origin: 0, writer: try PCMWriter(url: store.rawAudio(meeting.id, stream)))
+            }
+        } catch {
+            // Left in the store, the empty meeting would be "recovered" at the next launch.
+            try? store.delete(meeting.id)
+            throw error
         }
         return MeetingSession(id: meeting.id, store: store, transcriber: transcriber, vad: vad, language: language, streams: files)
     }
@@ -76,6 +82,20 @@ public actor MeetingSession {
             startPump()
         }
         try streams[stream]!.writer?.append(samples)
+    }
+
+    /// Appends one aligned block of a call to me and them. Each stream is fed even when the other's
+    /// write threw, so a full disk cannot push one ahead of the other; the first error is rethrown.
+    public func feed(me: [Float], them: [Float]) throws {
+        var failure: (any Error)?
+        for (stream, samples) in [(MeetingStream.me, me), (.them, them)] {
+            do {
+                try feed(samples, stream: stream)
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        if let failure { throw failure }
     }
 
     /// Marks a gap at the current position (sleep, a lost device): audio is missing from here.
@@ -96,10 +116,10 @@ public actor MeetingSession {
     }
 
     /// Stops the meeting: decodes every stream's tail, marks the meeting done and queues it for hq,
-    /// then compresses its audio.
+    /// then compresses its audio unless `archiving` is false (the caller runs MeetingStore.archiveAudio).
     @discardableResult
-    public func finish() async throws -> MeetingResult {
-        try await finish(endedAt: .now)
+    public func finish(archiving: Bool = true) async throws -> MeetingResult {
+        try await finish(endedAt: .now, archiving: archiving)
     }
 
     /// Finishes a meeting a crash or quit left recording or transcribing (MeetingStore.unfinished):
@@ -140,7 +160,7 @@ public actor MeetingSession {
         }
     }
 
-    private func finish(endedAt: Date) async throws -> MeetingResult {
+    private func finish(endedAt: Date, archiving: Bool = true) async throws -> MeetingResult {
         precondition(!released, "finish() runs once")
         released = true
         let clock = ContinuousClock()
@@ -168,11 +188,13 @@ public actor MeetingSession {
         try store.finish(id, endedAt: endedAt)
         let done = clock.now
         var archive: Double?
-        do {
-            try store.archiveAudio(id)
-            archive = (clock.now - done).seconds
-        } catch {
-            log.error("archiving meeting \(self.id, privacy: .public) failed, PCM kept: \(String(describing: error), privacy: .public)")
+        if archiving {
+            do {
+                try store.archiveAudio(id)
+                archive = (clock.now - done).seconds
+            } catch {
+                log.error("archiving meeting \(self.id, privacy: .public) failed, PCM kept: \(String(describing: error), privacy: .public)")
+            }
         }
         return MeetingResult(segments: committed, finishToDone: (done - stop).seconds, archiveSeconds: archive)
     }
@@ -218,13 +240,15 @@ public actor MeetingSession {
             swedishSettled = true
         }
         let model = await transcriber.available(role)
+        // Read before the decode: the model can be swapped while it runs.
+        let modelID = await transcriber.modelID(model)
         let (result, redecoded) = await transcriber.decodeSegment(audio, speechSeconds: speech, on: model, language: language, .background)
         let rate = Double(Segmenter.sampleRate)
         let start = Double(origin + range.lowerBound) / rate
         do {
             if let result {
                 try store.addSegment(Segment(stream: stream, start: start, end: Double(origin + range.upperBound) / rate,
-                                             text: result.text, model: await transcriber.modelID(model), language: language,
+                                             text: result.text, model: modelID, language: language,
                                              redecoded: redecoded), to: id)
                 committed += 1
             } else {

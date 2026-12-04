@@ -44,6 +44,11 @@ final class MeetingRecorder {
     private var warnedTapSilent = false
     private var warnedDeadMic = false
     private var warnedDisk = false
+    /// The mic has delivered since capture started, so a later .noCallbacks is a mic that stopped, not a slow start.
+    private var micHeard = false
+    private var quitting = false
+    /// Automatic picked mic only because no call was running: a call that starts is offered.
+    private var automaticMicOnly = false
     private var calendarLookup: Task<Void, Never>?
     /// A meeting started early finds its event on a later try.
     static let calendarRetries: [TimeInterval] = [0, 120, 360]
@@ -63,6 +68,12 @@ final class MeetingRecorder {
 
     var meetingID: UUID? { session?.id }
 
+    /// Recording an automatic mic-only meeting, which a call that starts can take over.
+    var waitsForCall: Bool {
+        guard case .recording = state else { return false }
+        return automaticMicOnly
+    }
+
     /// What Start would record right now: a detected call unless the user picked otherwise.
     func upcomingPlan() -> MeetingCapturePlan {
         .plan(nextMode, processes: AudioApps.running(), appName: AudioApps.localizedName(forPID:))
@@ -77,6 +88,7 @@ final class MeetingRecorder {
         let plan = callApp.flatMap { offered.isEmpty ? nil : MeetingCapturePlan.app($0, pids: offered) }
             ?? .plan(nextMode, processes: processes, appName: AudioApps.localizedName(forPID:))
         let language = settings.nextMeetingLanguage
+        automaticMicOnly = callApp == nil && nextMode == .automatic && plan == .microphone
         state = .starting
         serially { await self.begin(plan, language: language) }
     }
@@ -89,12 +101,15 @@ final class MeetingRecorder {
         return serially { await self.finish() }
     }
 
-    /// The work that finishes the current meeting, started if needed; nil when none is recording.
+    /// The work that finishes the current meeting, started if needed; one still starting is dropped. nil when idle.
     func finishForQuit() -> Task<Void, Never>? {
         switch state {
-        case .recording: stop()
-        case .finishing: lifecycle
-        case .idle, .starting: nil
+        case .recording: return stop()
+        case .finishing: return lifecycle
+        case .starting:
+            quitting = true
+            return lifecycle
+        case .idle: return nil
         }
     }
 
@@ -149,6 +164,13 @@ final class MeetingRecorder {
             log.error("Meeting failed to start: \(String(describing: error), privacy: .public)")
             state = .idle
             return say(PanelMessage(title: "Bark couldn't start the meeting", detail: String(describing: error)))
+        }
+        guard !quitting else {
+            // Quit while starting: nothing was recorded, and a meeting left behind would be recovered empty.
+            await capture.stop()
+            try? store.delete(session.id)
+            state = .idle
+            return
         }
         self.session = session
         self.paired = paired
@@ -210,9 +232,10 @@ final class MeetingRecorder {
         self.session = nil
         plan = nil
         do {
-            let result = try await session.finish()
+            let result = try await session.finish(archiving: false)
             log.info("Meeting \(session.id, privacy: .public) done: \(result.segments, privacy: .public) segments, \(result.finishToDone, format: .fixed(precision: 2), privacy: .public) s to done")
-            library.diarize()
+            // Compressing a long meeting takes a while; the next meeting need not wait for it.
+            library.archive(session.id)
         } catch {
             // Left transcribing: the next launch recovers it from its audio.
             log.error("Meeting \(session.id, privacy: .public) did not finish: \(String(describing: error), privacy: .public)")
@@ -230,6 +253,7 @@ final class MeetingRecorder {
         guard let session else { return }
         let paired = paired
         self.capture = capture
+        micHeard = false
         consumer = Task { [weak self] in
             for await event in events {
                 await self?.handle(event, session: session, paired: paired)
@@ -251,9 +275,8 @@ final class MeetingRecorder {
         case .audio(let me, let them):
             do {
                 if paired {
-                    try await session.feed(me, stream: .me)
                     // Mic only after a wake that found the call app gone: silence keeps the streams aligned.
-                    try await session.feed(them.isEmpty ? [Float](repeating: 0, count: me.count) : them, stream: .them)
+                    try await session.feed(me: me, them: them.isEmpty ? [Float](repeating: 0, count: me.count) : them)
                 } else {
                     try await session.feed(me, stream: .room)
                 }
@@ -275,16 +298,33 @@ final class MeetingRecorder {
             say(PanelMessage(title: "No call audio",
                              detail: "Allow Bark to record system audio in System Settings.",
                              action: ("Open System Settings", { SystemSettings.open(.systemAudio) })))
+        case .micHealth(.ok):
+            micHeard = true
+        case .micHealth(.noCallbacks) where micHeard:
+            micHeard = false
+            // Paired, BlockAligner already marks this gap and pads the mic with silence.
+            if !paired {
+                do {
+                    try await session.markGap(reason: "microphone stopped delivering audio")
+                } catch {
+                    log.error("Gap not recorded: \(String(describing: error), privacy: .public)")
+                }
+            }
+            warnDeadMic()
         case .micHealth(.silent):
-            guard !warnedDeadMic else { return }
-            warnedDeadMic = true
-            let name = settings.inputDeviceUID.flatMap { AudioInputs.device(uid: $0)?.name } ?? AudioInputs.defaultInput()?.name
-            say(PanelMessage(title: "Bark hears nothing from \(name ?? "the microphone")",
-                             detail: "Bark's microphone access may have been revoked, or the input is muted or unplugged.",
-                             action: ("Open Microphone Settings", { SystemSettings.open(.microphone) })))
+            warnDeadMic()
         case .micHealth:
             break
         }
+    }
+
+    private func warnDeadMic() {
+        guard !warnedDeadMic else { return }
+        warnedDeadMic = true
+        let name = settings.inputDeviceUID.flatMap { AudioInputs.device(uid: $0)?.name } ?? AudioInputs.defaultInput()?.name
+        say(PanelMessage(title: "Bark hears nothing from \(name ?? "the microphone")",
+                         detail: "Bark's microphone access may have been revoked, or the input is muted or unplugged.",
+                         action: ("Open Microphone Settings", { SystemSettings.open(.microphone) })))
     }
 
     private static func captureMode(_ plan: MeetingCapturePlan) -> CallCapture.Mode {

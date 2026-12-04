@@ -2,8 +2,8 @@ import BarkCapture
 import BarkCore
 import Foundation
 
-/// Detect and offer: looks for a call every 5 s while no meeting records. It only reports; the
-/// user decides.
+/// Detect and offer: looks for a call every 5 s while no meeting records, or an automatic one
+/// records the microphone only. It only reports; the user decides.
 @MainActor
 final class CallWatcher {
     static let interval: TimeInterval = 5
@@ -27,6 +27,11 @@ final class CallWatcher {
         timer?.invalidate()
         timer = nil
         offers.markHandled(AudioApps.running())
+    }
+
+    /// Every call counts as new again.
+    func forgetHandled() {
+        offers = CallOffers()
     }
 
     private func poll() {

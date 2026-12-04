@@ -22,7 +22,6 @@ public enum CaptureError: Error, CustomStringConvertible {
 /// profile) is rebuilt in place, and the stream carries on.
 @MainActor
 public final class MicCapture {
-    public static let sampleRate = 16_000.0
     static let maxRebuildAttempts = 5
 
     private let log = Logger(subsystem: "se.lab37.bark.mac", category: "Capture")
@@ -40,6 +39,10 @@ public final class MicCapture {
                                                           queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rebuild() }
         }
+    }
+
+    isolated deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
     /// The latest buffer's peak, for the overlay's bars. 0 when not capturing.

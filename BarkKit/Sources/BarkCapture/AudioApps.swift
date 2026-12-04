@@ -7,7 +7,7 @@ import Foundation
 /// them needs no permission.
 public enum AudioApps {
     public static func running() -> [AudioProcess] {
-        processObjects().compactMap(process)
+        AudioInputs.systemObjects(kAudioHardwarePropertyProcessObjectList).compactMap(process)
     }
 
     /// The likely call app right now, if any.
@@ -34,18 +34,6 @@ public enum AudioApps {
     static func isRunningOutput(_ object: AudioObjectID) -> Bool {
         var running: UInt32 = 0
         return AudioInputs.property(object, kAudioProcessPropertyIsRunningOutput, into: &running) && running != 0
-    }
-
-    private static func processObjects() -> [AudioObjectID] {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyProcessObjectList,
-                                                 mScope: kAudioObjectPropertyScopeGlobal,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
-        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
     private static func process(_ object: AudioObjectID) -> AudioProcess? {

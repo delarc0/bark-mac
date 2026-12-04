@@ -19,6 +19,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var callEnd: CallEnd?
     private var callEndTimer: Timer?
     private var callEndAnswered = false
+    /// The panel.shown of "The call ended", so it is hidden only while still on screen.
+    private var callEndPanel: Int?
     private let overlay: OverlayController
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -101,13 +103,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         NotebookWindowController.shared.recorderChanged(state)
         switch state {
         case .recording:
-            watcher.pause()
+            if !recorder.waitsForCall { watcher.pause() }
             if panel.isShowingOffer { panel.hide() }
             NotebookWindowController.shared.present(selecting: recorder.meetingID,
                                                    activating: !meetingStartedFromOffer, focusNotes: true)
             meetingStartedFromOffer = false
             watchCallEnd()
         case .finishing:
+            // The recorded call is over, so the same app's next call is a new one to offer.
+            if callEnd?.hasEnded == true { watcher.forgetHandled() }
             stopWatchingCallEnd()
         case .idle:
             meetingStartedFromOffer = false
@@ -136,6 +140,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         callEndTimer = nil
         callEnd = nil
         callEndAnswered = false
+        // Its Stop Recording would stop whatever meeting runs next.
+        if callEndPanel == panel.shown { panel.hide() }
+        callEndPanel = nil
     }
 
     private func pollCallEnd() {
@@ -149,9 +156,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                     action: ("Stop Recording", { [weak self] in self?.recorder.stop() }),
                                     dismissTitle: "Keep Recording",
                                     onDismiss: { [weak self] in self?.callEndAnswered = true }))
+            callEndPanel = panel.shown
         case .resumed:
             callEndAnswered = false
-            if !panel.isShowingOffer { panel.hide() }
+            if callEndPanel == panel.shown { panel.hide() }
         case .none:
             if !callEndAnswered, callEnd!.shouldStop(at: now) {
                 callEndAnswered = true
@@ -165,7 +173,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private func callChanged(_ change: CallOffers.Change) {
         switch change {
         case .offer(let app):
-            guard recorder.state == .idle else { return }
+            // Starting or finishing: offered again on the next poll, once it can be answered.
+            guard recorder.state == .idle || recorder.waitsForCall else { return watcher.forgetHandled() }
             offerGeneration += 1
             let generation = offerGeneration
             showOffer(app, detail: Self.describe(app))
@@ -173,7 +182,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             Task { [weak self] in
                 guard let event = await MeetingLibrary.shared.calendar.match(for: app, timeout: CalendarLink.offerTimeout),
                       let title = event.title, !title.isEmpty,
-                      let self, offerGeneration == generation, panel.isShowingOffer, recorder.state == .idle else { return }
+                      let self, offerGeneration == generation, panel.isShowingOffer,
+                      recorder.state == .idle || recorder.waitsForCall else { return }
                 showOffer(app, detail: app.capturesAllTabs ? "\(title) · \(Self.describe(app))" : "\(title) · \(app.name)")
             }
         case .withdraw:
@@ -184,14 +194,24 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func showOffer(_ app: CallApp, detail: String) {
+        let detail = recorder.waitsForCall ? "\(detail)\nBark stops the microphone recording and records the call as a new meeting." : detail
         panel.show(PanelMessage(title: "Record this call?", detail: detail,
                                 action: ("Record", { [weak self] in self?.startOfferedMeeting(app) }),
                                 dismissTitle: "Not Now"), offer: true)
     }
 
+    /// A microphone-only meeting is finished first; the call becomes its own meeting.
     private func startOfferedMeeting(_ app: CallApp) {
-        meetingStartedFromOffer = true
-        recorder.start(callApp: app)
+        guard recorder.waitsForCall, let stopping = recorder.stop() else {
+            meetingStartedFromOffer = true
+            return recorder.start(callApp: app)
+        }
+        Task {
+            await stopping.value
+            // Set after the stop: going idle clears it.
+            meetingStartedFromOffer = true
+            recorder.start(callApp: app)
+        }
     }
 
     /// A browser is tapped whole, every tab, and the user has to know that before recording.
