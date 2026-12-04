@@ -44,9 +44,6 @@ public final class CallCapture {
 
     public init() {}
 
-    nonisolated public var micLevel: Float { mic.level }
-    nonisolated public var tapLevel: Float { tap.level }
-
     /// Starts the mic (echo cancellation on unless `echoCancellation` is false) and, in a call, the
     /// tap. Throws when either cannot start; nothing is left running then.
     public func start(mode: Mode, micUID: String?, echoCancellation: Bool = true) throws -> AsyncStream<Event> {

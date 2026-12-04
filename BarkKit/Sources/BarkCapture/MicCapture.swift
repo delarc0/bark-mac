@@ -22,7 +22,6 @@ public enum CaptureError: Error, CustomStringConvertible {
 /// profile) is rebuilt in place, and the stream carries on.
 @MainActor
 public final class MicCapture {
-    public static let sampleRate = 16_000.0
     static let maxRebuildAttempts = 5
 
     private let log = Logger(subsystem: "se.lab37.bark.mac", category: "Capture")

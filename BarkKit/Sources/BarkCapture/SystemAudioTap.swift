@@ -69,9 +69,6 @@ public final class SystemAudioTap {
         _ = meter.end()
     }
 
-    /// The latest buffer's peak. 0 when not capturing.
-    nonisolated public var level: Float { meter.level }
-
     /// Whether the tapped processes report that they are playing audio (any process but Bark for a
     /// global tap). Digital zero from the tap while this is true is a missing grant (TapSilence).
     public var targetIsPlaying: Bool {
@@ -162,7 +159,7 @@ public final class SystemAudioTap {
         }
         // An output device with inputs of its own (an audio interface) puts those buffers ahead of
         // the tap's in the IOProc's input list.
-        let layout = Self.inputBufferChannels(aggregate)
+        let layout = AudioInputs.inputBufferChannels(aggregate)
         guard let buffers = TapBuffers.range(bufferChannels: layout, tapChannels: Int(format.channelCount)) else {
             log.error("Tap input layout \(layout, privacy: .public) has no \(format.channelCount, privacy: .public) ch tap stream at its end")
             throw TapError.format
@@ -188,19 +185,6 @@ public final class SystemAudioTap {
                   case .samples(let samples, let peak) = resampler.process(buffer) else { return }
             meter.deliver(samples, peak: peak)
         }
-    }
-
-    /// Channels per input buffer of a device, in IOProc order.
-    private static func inputBufferChannels(_ device: AudioObjectID) -> [Int] {
-        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyStreamConfiguration,
-                                                 mScope: kAudioObjectPropertyScopeInput,
-                                                 mElement: kAudioObjectPropertyElementMain)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(device, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
-        let raw = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: MemoryLayout<AudioBufferList>.alignment)
-        defer { raw.deallocate() }
-        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, raw) == noErr else { return [] }
-        return UnsafeMutableAudioBufferListPointer(raw.assumingMemoryBound(to: AudioBufferList.self)).map { Int($0.mNumberChannels) }
     }
 
     private func listen(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector) -> Listener {
