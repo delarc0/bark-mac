@@ -88,8 +88,8 @@ version and paths instead; paste them from the repo root.
 - Public key is committed in `project.yml` (safe, public by design).
 - Private key is in the login keychain of the release machine. Back it up with:
   ```bash
-  build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x bark-sparkle-private.pem
+  build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_keys -x ~/bark-sparkle-private.pem
   ```
-  Store the exported PEM in 1Password. Re-import on a new machine with
+  Export outside the repo, store the PEM in 1Password, then delete the file. Re-import on a new machine with
   `generate_keys -f <file>`. Losing this key means shipped installs can never
   auto-update again (public key is baked into every released binary).
