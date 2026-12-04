@@ -14,7 +14,7 @@ class AppWindowController: NSWindowController {
         super.init(window: window)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { _ in
             MainActor.assumeIsolated {
-                if !NSApp.windows.contains(where: { $0.isVisible && $0 !== window && $0.canBecomeKey }) {
+                if !NSApp.windows.contains(where: { $0.isVisible && $0 !== window && $0.canBecomeKey && !($0 is NSPanel) }) {
                     NSApp.setActivationPolicy(.accessory)
                 }
             }
