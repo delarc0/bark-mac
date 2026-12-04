@@ -58,8 +58,9 @@ apps run from ~/Downloads); the **zip** is what Sparkle pulls for updates
 
 Every run except `--check` first refuses unless the branch is `main`, the tree is
 clean and HEAD equals `origin/main`. Each appcast item carries
-`sparkle:minimumSystemVersion` 26.0, so installs on macOS 14/15 are never offered
-a build that will not launch.
+`sparkle:minimumSystemVersion` 26.0 and `sparkle:hardwareRequirements` arm64, so
+installs on macOS 14/15 or on an Intel Mac are never offered a build that will not
+launch (the Release build is arm64 only).
 
 Without `--publish` it stops after local verification and pushes nothing
 (dry run; reset with `git checkout -- project.yml distribution/appcast.xml`).

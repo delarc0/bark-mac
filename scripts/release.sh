@@ -271,6 +271,7 @@ cat > "$ITEM_FILE" <<EOF
             <sparkle:version>${BUILD}</sparkle:version>
             <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <pubDate>${PUBDATE}</pubDate>
             <enclosure
                 url="${URL}"

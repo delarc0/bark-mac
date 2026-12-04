@@ -113,5 +113,7 @@ targets:
         Release:
           PRODUCT_NAME: Bark
           PRODUCT_BUNDLE_IDENTIFIER: se.lab37.bark.mac
+          # MLX needs Apple silicon; without this a Release archive comes out universal.
+          ARCHS: arm64
           BARK_FEED_URL: https://delarc0.github.io/bark-mac/appcast.xml
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: SPARKLE
