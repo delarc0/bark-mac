@@ -3,7 +3,6 @@ import Foundation
 import Security
 
 public enum CalendarError: Error, Equatable, Sendable {
-    case notConfigured
     case notConnected
     /// Google refused the refresh token: the user revoked access or it expired. Connect again.
     case disconnected
