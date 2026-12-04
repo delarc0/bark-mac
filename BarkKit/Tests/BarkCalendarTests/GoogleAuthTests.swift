@@ -154,6 +154,21 @@ struct GoogleAuthTests {
         #expect(await !auth.isConnected)
     }
 
+    @Test func disconnectForgetsBeforeRevoking() async throws {
+        let google = StubGoogle()
+        let tokens = MemoryTokens("refresh-0")
+        let auth = GoogleAuth(client: testClient, tokens: tokens, endpoints: google.endpoints, session: google.session)
+        // The token is gone by the time Google hears of it; a sign-in finishing meanwhile keeps its own.
+        google.respond { _ in
+            let stillThere = (try? tokens.token()) != nil
+            try? tokens.setToken("refresh-1")
+            return (stillThere ? 500 : 200, "")
+        }
+        await auth.disconnect()
+        #expect(google.requests.first?.form["token"] == "refresh-0")
+        #expect(try tokens.token() == "refresh-1")
+    }
+
     /// Writes to the login keychain, so it only runs when asked: BARK_KEYCHAIN_TEST=1 swift test.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["BARK_KEYCHAIN_TEST"] == "1"))
     func keychainRoundTrip() throws {

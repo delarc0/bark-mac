@@ -238,18 +238,19 @@ public actor GoogleAuth {
         if access?.token == token { access = nil }
     }
 
-    /// Forgets the tokens; Google is told, best effort.
+    /// Forgets the tokens before Google is told, best effort, so a slow revoke can neither leave the
+    /// token behind nor delete one from a sign-in made meanwhile.
     public func disconnect() async {
         pending = nil
         access = nil
-        if let refresh = try? tokens.token() {
-            var request = URLRequest(url: endpoints.revoke)
-            request.httpMethod = "POST"
-            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            request.httpBody = Data(Self.form(["token": refresh]).utf8)
-            _ = try? await session.data(for: request)
-        }
+        let refresh = try? tokens.token()
         try? tokens.deleteToken()
+        guard let refresh else { return }
+        var request = URLRequest(url: endpoints.revoke)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data(Self.form(["token": refresh]).utf8)
+        _ = try? await session.data(for: request)
     }
 
     private struct TokenResponse: Decodable {
