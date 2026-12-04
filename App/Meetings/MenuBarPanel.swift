@@ -19,6 +19,8 @@ final class MenuBarPanel {
     private let panel: NSPanel
     private let anchor: @MainActor () -> NSRect?
     private(set) var isShowingOffer = false
+    /// Bumped by every show, so a caller can hide only the message it showed.
+    private(set) var shown = 0
 
     init(anchor: @escaping @MainActor () -> NSRect?) {
         self.anchor = anchor
@@ -34,6 +36,7 @@ final class MenuBarPanel {
     }
 
     func show(_ message: PanelMessage, offer: Bool = false) {
+        shown += 1
         isShowingOffer = offer
         let view = PanelView(message: message) { [weak self] in
             self?.hide()

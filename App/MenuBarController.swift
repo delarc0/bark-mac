@@ -19,6 +19,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var callEnd: CallEnd?
     private var callEndTimer: Timer?
     private var callEndAnswered = false
+    /// The panel.shown of "The call ended", so it is hidden only while still on screen.
+    private var callEndPanel: Int?
     private let overlay: OverlayController
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = NSMenu()
@@ -136,6 +138,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         callEndTimer = nil
         callEnd = nil
         callEndAnswered = false
+        // Its Stop Recording would stop whatever meeting runs next.
+        if callEndPanel == panel.shown { panel.hide() }
+        callEndPanel = nil
     }
 
     private func pollCallEnd() {
@@ -149,9 +154,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                     action: ("Stop Recording", { [weak self] in self?.recorder.stop() }),
                                     dismissTitle: "Keep Recording",
                                     onDismiss: { [weak self] in self?.callEndAnswered = true }))
+            callEndPanel = panel.shown
         case .resumed:
             callEndAnswered = false
-            if !panel.isShowingOffer { panel.hide() }
+            if callEndPanel == panel.shown { panel.hide() }
         case .none:
             if !callEndAnswered, callEnd!.shouldStop(at: now) {
                 callEndAnswered = true
