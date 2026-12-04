@@ -78,6 +78,20 @@ public actor MeetingSession {
         try streams[stream]!.writer?.append(samples)
     }
 
+    /// Appends one aligned block of a call to me and them. Each stream is fed even when the other's
+    /// write threw, so a full disk cannot push one ahead of the other; the first error is rethrown.
+    public func feed(me: [Float], them: [Float]) throws {
+        var failure: (any Error)?
+        for (stream, samples) in [(MeetingStream.me, me), (.them, them)] {
+            do {
+                try feed(samples, stream: stream)
+            } catch {
+                failure = failure ?? error
+            }
+        }
+        if let failure { throw failure }
+    }
+
     /// Marks a gap at the current position (sleep, a lost device): audio is missing from here.
     public func markGap(reason: String) throws {
         let position = streams.values.map { $0.origin + $0.segmenter.end }.max() ?? 0

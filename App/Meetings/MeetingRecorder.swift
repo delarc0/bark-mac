@@ -251,9 +251,8 @@ final class MeetingRecorder {
         case .audio(let me, let them):
             do {
                 if paired {
-                    try await session.feed(me, stream: .me)
                     // Mic only after a wake that found the call app gone: silence keeps the streams aligned.
-                    try await session.feed(them.isEmpty ? [Float](repeating: 0, count: me.count) : them, stream: .them)
+                    try await session.feed(me: me, them: them.isEmpty ? [Float](repeating: 0, count: me.count) : them)
                 } else {
                     try await session.feed(me, stream: .room)
                 }

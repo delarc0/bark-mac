@@ -165,6 +165,33 @@ struct MeetingTests {
         #expect(segments.map(\.text).joined(separator: " ").split(separator: " ").count > 5)
     }
 
+    /// A full disk failing the me write must not leave them a block behind for the rest of the meeting.
+    @Test(.enabled(if: Fixtures.modelsInstalled))
+    func aFailedWriteOfOneStreamKeepsBothAligned() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try MeetingStore(root: root)
+        let session = try await MeetingSession.start(store: store, transcriber: Fixtures.transcriber.value, language: "en",
+                                                     mode: .call, streams: [.me, .them])
+        // 8 MB of me first, so the file size limit below fails only its next write (MeetingStoreTests).
+        try await session.feed([Float](repeating: 0, count: 4_000_000), stream: .me)
+        let block = [Float](repeating: 0, count: 1_600)
+
+        let oldHandler = signal(SIGXFSZ, SIG_IGN)
+        var limit = rlimit()
+        getrlimit(RLIMIT_FSIZE, &limit)
+        var tight = limit
+        tight.rlim_cur = rlim_t(8_000_000 + 1_001)
+        setrlimit(RLIMIT_FSIZE, &tight)
+        await #expect(throws: (any Error).self) { try await session.feed(me: block, them: block) }
+        setrlimit(RLIMIT_FSIZE, &limit)
+        signal(SIGXFSZ, oldHandler)
+
+        try await session.feed(me: block, them: block)
+        #expect(try PCM.sampleCount(store.rawAudio(session.id, .me)) - 4_000_000 == 3_200)
+        #expect(try PCM.sampleCount(store.rawAudio(session.id, .them)) == 3_200)
+        try await session.finish()
+    }
+
     @Test(.enabled(if: Fixtures.modelsInstalled))
     func unknownLanguageFailsAtStart() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
