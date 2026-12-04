@@ -48,9 +48,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         }
         dictation.onDeadInput = { [weak self] name in self?.explainDeadInput(name) }
         dictation.onNothingHeard = { [weak self] in self?.explainNothingHeard() }
-        dictation.onCopiedInstead = { [weak self] in
+        dictation.onCopiedInstead = { [weak self] switchedApps in
             self?.panel.show(PanelMessage(title: "The text is on the clipboard",
-                                          detail: "You switched apps before it was ready, so Bark did not paste it."))
+                                          detail: switchedApps ? "You switched apps before it was ready, so Bark did not paste it." : nil))
         }
         // A dictation that worked proves the input; a later failure deserves its explanation again.
         dictation.onSuccess = { [weak self] in

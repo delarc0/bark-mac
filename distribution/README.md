@@ -1,4 +1,4 @@
-# Bark — distribution
+# Bark: distribution
 
 Release pipeline for signed, notarized builds with Sparkle auto-update.
 
@@ -21,7 +21,7 @@ Both steps are interactive (Apple ID) and cannot be scripted:
    The export uses Xcode cloud signing (automatic, `-allowProvisioningUpdates`), so no
    Developer ID certificate needs to be in the keychain. With one there, the DMG is signed
    too; without, it ships unsigned but notarized and stapled.
-2. **Notary credentials** — create an App Store Connect API key (Users and
+2. **Notary credentials**: create an App Store Connect API key (Users and
    Access → Integrations, role Developer), then:
    ```bash
    xcrun notarytool store-credentials AC_NOTARY \
@@ -78,7 +78,7 @@ version and paths instead; paste them from the repo root.
 - **The mic dies silently** in a hardened-runtime build without the
   `com.apple.security.device.audio-input` entitlement. It's in
   `App/Bark.entitlements`; the verify step fails the release if it's missing.
-- **Never pass `CODE_SIGN_IDENTITY` on the xcodebuild CLI** — it leaks into the
+- **Never pass `CODE_SIGN_IDENTITY` on the xcodebuild CLI**: it leaks into the
   SPM package targets, which then demand a development team. The archive stays
   ad-hoc; `-exportArchive` re-signs everything with Developer ID (cloud signing) per
   `ExportOptions.plist`.

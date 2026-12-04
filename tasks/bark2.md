@@ -375,7 +375,7 @@ Other observations:
 
 No. KBLab's own GGML (`ggml-model.bin` from the KBLab/kb-whisper-large repo,
 fp16, kept in `~/Library/Application Support/Bark/eval/models/`) on whisper.cpp
-1.9.1 (`BarkKit/eval/whispercpp.sh`, language pinned) against the same 60 sv
+1.9.1 (`BarkKit/eval/whispercpp.sh`, removed 2026-12-04, language pinned) against the same 60 sv
 clips and the same normaliser:
 
 | engine | model | decoding | sv WER |

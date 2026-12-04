@@ -61,6 +61,6 @@ security add-trusted-cert -r trustRoot -p codeSign -k "$KEYCHAIN" "$TMP/bark.crt
 if security find-identity -v -p codesigning 2>/dev/null | grep -q "\"$CERT_NAME\""; then
   echo "Done. '$CERT_NAME' is ready. Now run ./install.sh"
 else
-  echo "Something went wrong — '$CERT_NAME' is not showing up. Bark will still build ad-hoc." >&2
+  echo "Something went wrong: '$CERT_NAME' is not showing up. Bark will still build ad-hoc." >&2
   exit 1
 fi

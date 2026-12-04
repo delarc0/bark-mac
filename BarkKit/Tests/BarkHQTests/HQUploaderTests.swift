@@ -352,6 +352,19 @@ struct HQUploaderTests {
         #expect(try store.meeting(gone) == nil && store.outboxItem(gone) == nil && store.meeting(kept) != nil)
     }
 
+    @Test func aMeetingStillRecordingSurvivesA410() async throws {
+        let test = TestSettings(), server = StubServer()
+        defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        try connected(server, test)
+        let store = try MeetingStore(root: root)
+        let recording = try store.createMeeting(language: "en", mode: .inPerson).id
+        try store.enqueue(recording)
+        server.respond { _, _ in (410, Data()) }
+        let report = await HQUploader(store: store, settings: test.settings, appVersion: "1", session: server.session).drain()
+        #expect(report == HQUploader.Report(retrying: [recording]))
+        #expect(try store.meeting(recording) != nil && store.outboxItem(recording)?.state == .pending)
+    }
+
     @Test func disconnectingMidRoundStopsIt() async throws {
         let test = TestSettings(), server = StubServer()
         defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }

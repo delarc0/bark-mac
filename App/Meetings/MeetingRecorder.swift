@@ -66,7 +66,9 @@ final class MeetingRecorder {
         }
     }
 
-    var meetingID: UUID? { session?.id }
+    /// The meeting recording, or the one being finished.
+    var meetingID: UUID? { session?.id ?? finishingID }
+    private var finishingID: UUID?
 
     /// Recording an automatic mic-only meeting, which a call that starts can take over.
     var waitsForCall: Bool {
@@ -230,6 +232,7 @@ final class MeetingRecorder {
             return
         }
         self.session = nil
+        finishingID = session.id
         plan = nil
         do {
             let result = try await session.finish(archiving: false)
@@ -242,6 +245,7 @@ final class MeetingRecorder {
             say(PanelMessage(title: "The meeting didn't finish transcribing",
                              detail: "Its audio is saved. Bark finishes it the next time it starts."))
         }
+        finishingID = nil
         state = .idle
         library.notifyChanged()
         library.hq.sync()

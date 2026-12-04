@@ -104,6 +104,7 @@ final class HQLink {
     }
 
     func disconnect() {
+        pairing.cancel()
         settings.disconnect()
         awaitingApproval = false
         retryTimer?.invalidate()

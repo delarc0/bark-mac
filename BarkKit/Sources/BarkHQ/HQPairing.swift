@@ -66,6 +66,11 @@ public final class HQPairing: @unchecked Sendable {
         return components.url!
     }
 
+    /// Forgets the pending pairing: an approval that arrives after a Disconnect connects nothing.
+    public func cancel() {
+        lock.withLock { pending = nil }
+    }
+
     public func isCallback(_ url: URL) -> Bool {
         url.scheme?.lowercased() == scheme && url.host()?.lowercased() == Self.callbackHost
     }

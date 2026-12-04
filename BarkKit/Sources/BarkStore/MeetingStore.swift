@@ -415,13 +415,12 @@ public final class MeetingStore: Sendable {
             """, [meeting.uuidString])
     }
 
-    /// hq moved to another server: every finished meeting it acknowledged or refused is queued afresh
-    /// for the new one.
+    /// hq moved to another server: every finished meeting is queued afresh for the new one, whatever
+    /// the old one answered, and without the old one's backoff.
     public func requeueAll() throws {
         try db.run("""
             UPDATE outbox SET state = 'pending', generation = generation + 1, attempts = 0, last_error = NULL, last_attempt_at = NULL
-            WHERE state IN ('acknowledged', 'rejected')
-              AND meeting_id IN (SELECT id FROM meetings WHERE status IN ('done', 'interrupted'))
+            WHERE meeting_id IN (SELECT id FROM meetings WHERE status IN ('done', 'interrupted'))
             """)
     }
 

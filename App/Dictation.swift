@@ -29,7 +29,8 @@ final class Dictation {
     var onDeadInput: ((String) -> Void)?
     var onNothingHeard: (() -> Void)?
     /// The text went to the clipboard: the app the dictation started in is no longer in front.
-    var onCopiedInstead: (() -> Void)?
+    /// False when Bark itself was in front with no text field to paste into.
+    var onCopiedInstead: ((_ switchedApps: Bool) -> Void)?
     var onSuccess: (() -> Void)?
     /// The overlay while waiting on the model: spinner, or spinner and percentage on a download.
     var onWaiting: ((Double?) -> Void)?
@@ -202,7 +203,7 @@ final class Dictation {
                 Paste.paste(result.text)
             } else {
                 Paste.copy(result.text)
-                onCopiedInstead?()
+                onCopiedInstead?(pastable)
             }
             // A dictation with a lost segment still pastes what it has, without the done chime.
             if lossy {

@@ -71,7 +71,7 @@ public actor HQUploader {
         } catch HQError.needsReconnect {
             return Report(needsReconnect: true)
         } catch {
-            failure = String(describing: error)
+            failure = Self.describe(error)
         }
         var report = await drain()
         report.deleted = deleted + report.deleted
@@ -185,7 +185,7 @@ public actor HQUploader {
         for id in ids {
             if try deleteFinished(id) { deleted.append(id) }
         }
-        settings.deletionsSince = response.serverTime
+        if isCurrent(base, token) { settings.deletionsSince = response.serverTime }
         return deleted
     }
 
