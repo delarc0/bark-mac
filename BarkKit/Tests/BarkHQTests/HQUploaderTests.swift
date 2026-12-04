@@ -378,6 +378,30 @@ struct HQUploaderTests {
         #expect(try store.meeting(first) != nil && test.settings.deletionsSince == nil)
     }
 
+    @Test func anotherHQGetsEveryFinishedMeetingAgain() async throws {
+        let test = TestSettings(), server = StubServer()
+        defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }
+        try connected(server, test)
+        let store = try MeetingStore(root: root)
+        let sent = try fixtureMeeting(store), refused = try fixtureMeeting(store)
+        let recording = try store.createMeeting(language: "en", mode: .inPerson).id
+        server.respond { request, _ in request.url?.lastPathComponent == refused.uuidString.lowercased() ? (422, Data()) : (201, Data()) }
+        #expect(await HQUploader(store: store, settings: test.settings, appVersion: "1", session: server.session).drain()
+            == HQUploader.Report(acknowledged: [sent], rejected: [refused]))
+        let generation = try #require(try store.outboxItem(sent)).generation
+        try store.enqueue(recording)
+        try store.outboxAcknowledged(recording, generation: try #require(try store.outboxItem(recording)).generation)
+
+        #expect(try !test.settings.setBaseURL(server.base.absoluteString + "/"))
+        let other = StubServer()
+        #expect(try test.settings.setBaseURL(other.base.absoluteString))
+        try store.requeueAll()
+        #expect(try store.pendingOutbox().map(\.meetingID) == [sent, refused])
+        #expect(try store.outboxItem(sent)?.generation == generation + 1 && store.outboxItem(recording)?.state == .acknowledged)
+        #expect(try store.outboxAcknowledged(sent, generation: generation) == false)
+        #expect(try !test.settings.setBaseURL(""))
+    }
+
     @Test func offMeansNoRequestEver() async throws {
         let test = TestSettings()
         defer { test.cleanUp(); try? FileManager.default.removeItem(at: root) }

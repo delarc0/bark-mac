@@ -102,7 +102,9 @@ public final class HQSettings: Sendable {
     }
 
     /// An empty text turns hq off. Changing the base forgets the old host's token and deletion cursor.
-    public func setBaseURL(_ text: String) throws {
+    /// True when hq moved to another server, whose outbox the caller then fills afresh.
+    @discardableResult
+    public func setBaseURL(_ text: String) throws -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let new: URL?
         if trimmed.isEmpty {
@@ -111,9 +113,10 @@ public final class HQSettings: Sendable {
             guard let url = Self.validatedBase(trimmed) else { throw HQError.invalidBaseURL }
             new = url
         }
-        guard new != baseURL else { return }
+        guard new != baseURL else { return false }
         disconnect()
         defaults.set(new?.absoluteString, forKey: Self.baseKey)
+        return new != nil
     }
 
     public var status: Status {

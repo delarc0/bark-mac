@@ -25,6 +25,7 @@ final class HQLink {
 
     @ObservationIgnored private let settings: HQSettings
     @ObservationIgnored private let pairing: HQPairing
+    @ObservationIgnored private let store: MeetingStore?
     @ObservationIgnored private let uploader: HQUploader?
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var syncAgain = false
@@ -34,6 +35,7 @@ final class HQLink {
     init(store: MeetingStore?) {
         let settings = HQSettings()
         self.settings = settings
+        self.store = store
         pairing = HQPairing(settings: settings, scheme: Self.scheme)
         let info = Bundle.main.infoDictionary
         let version = "\(info?["CFBundleShortVersionString"] as? String ?? "?") (\(info?["CFBundleVersion"] as? String ?? "?"))"
@@ -54,7 +56,13 @@ final class HQLink {
     func connect() {
         let typed = baseText.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try settings.setBaseURL(typed.isEmpty ? Self.defaultBase : typed)
+            if try settings.setBaseURL(typed.isEmpty ? Self.defaultBase : typed) {
+                do {
+                    try store?.requeueAll()
+                } catch {
+                    log.error("Re-queue for the new hq failed: \(String(describing: error), privacy: .public)")
+                }
+            }
         } catch {
             problem = "The hq address must start with https://."
             return

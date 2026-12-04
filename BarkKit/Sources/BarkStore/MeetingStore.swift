@@ -419,6 +419,16 @@ public final class MeetingStore: Sendable {
             """, [meeting.uuidString])
     }
 
+    /// hq moved to another server: every finished meeting it acknowledged or refused is queued afresh
+    /// for the new one.
+    public func requeueAll() throws {
+        try db.run("""
+            UPDATE outbox SET state = 'pending', generation = generation + 1, attempts = 0, last_error = NULL, last_attempt_at = NULL
+            WHERE state IN ('acknowledged', 'rejected')
+              AND meeting_id IN (SELECT id FROM meetings WHERE status IN ('done', 'interrupted'))
+            """)
+    }
+
     private func outbox(where condition: String, _ arguments: [SQLBindable?]) throws -> [OutboxItem] {
         try db.query("""
             SELECT meeting_id, state, generation, attempts, last_error, last_attempt_at
