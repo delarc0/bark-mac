@@ -64,6 +64,10 @@ a build that will not launch.
 Without `--publish` it stops after local verification and pushes nothing
 (dry run; reset with `git checkout -- project.yml distribution/appcast.xml`).
 
+If a publish step fails after the "Release X" commit, do not rerun the script: it
+stops at "appcast already has X". It prints the remaining commands with the real
+version and paths instead; paste them from the repo root.
+
 ## Gotchas learned the hard way
 
 - **notarytool takes a zip, not a .app.** The script zips, submits, then

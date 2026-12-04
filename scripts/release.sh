@@ -24,10 +24,30 @@ LOG=/tmp/bark-release.log
 bold() { printf '  \033[1m%s\033[0m\n' "$*"; }
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 STAGED=0
+PUB_STEP=0
 fail() {
   printf '\033[1;31mERROR:\033[0m %s\n' "$*" >&2
-  [ "$STAGED" = 1 ] && printf 'To reset staged changes: git checkout -- project.yml distribution/appcast.xml\n' >&2
+  [ "$STAGED" = 1 ] && printf 'To reset staged changes: git checkout -- project.yml distribution/appcast.xml BarkKit/Package.resolved\n' >&2
+  [ "$PUB_STEP" -gt 0 ] && remaining_steps >&2
   exit 1
+}
+
+# After the release commit a rerun stops at "appcast already has X", so a failure prints what is left, ready to paste.
+remaining_steps() {
+  local wt="build/ghpages-wt"
+  printf '\033[1;31mPUBLISH INCOMPLETE:\033[0m the "Release %s" commit exists; do not rerun release.sh. Paste what is left:\n' "$VERSION"
+  printf '  cd %q\n' "$PWD"
+  [ "$PUB_STEP" -le 1 ] && printf '  git push origin main\n'
+  [ "$PUB_STEP" -le 2 ] && printf '  gh release create %q %q %q --repo %q --title %q --notes %q\n' \
+    "v${VERSION}" "$DMG" "$ZIP" "$REPO" "Bark ${VERSION}" "$NOTES"
+  if [ "$PUB_STEP" -le 3 ]; then
+    printf '  rm -rf %s && git worktree prune\n' "$wt"
+    printf '  git fetch origin gh-pages && git worktree add --detach %s FETCH_HEAD\n' "$wt"
+    printf '  cp distribution/appcast.xml %s/appcast.xml && touch %s/.nojekyll\n' "$wt" "$wt"
+    printf '  git -C %s add appcast.xml .nojekyll && git -C %s commit -m %q\n' "$wt" "$wt" "appcast: Bark ${VERSION}"
+    printf '  git -C %s push origin HEAD:refs/heads/gh-pages && git worktree remove --force %s\n' "$wt" "$wt"
+  fi
+  printf '  gh api repos/%s/pages >/dev/null 2>&1 || gh api repos/%s/pages -X POST -f "source[branch]=gh-pages" -f "source[path]=/"\n' "$REPO" "$REPO"
 }
 
 # A release on placeholder or never-uploaded model URLs would update every user into an app that cannot
@@ -137,6 +157,10 @@ git fetch origin main >/dev/null 2>&1 || fail "could not fetch origin/main"
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "HEAD is not origin/main - push (or pull) first so the release is exactly what is on main"
 bold "on main at $(git rev-parse --short HEAD), matches origin/main"
 
+step "Tests"
+(cd BarkKit && swift test) >"$LOG" 2>&1 || { tail -40 "$LOG"; fail "swift test failed (full log: $LOG)"; }
+bold "swift test passed"
+
 step "Version ${VERSION}"
 git rev-parse -q --verify "refs/tags/v${VERSION}" >/dev/null && fail "tag v${VERSION} already exists"
 git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null 2>&1 && fail "tag v${VERSION} already exists on origin"
@@ -158,6 +182,8 @@ xcodebuild -project Bark.xcodeproj -scheme Bark -configuration Release \
   -destination "generic/platform=macOS" \
   -derivedDataPath build -archivePath build/Bark.xcarchive \
   archive >"$LOG" 2>&1 || { tail -40 "$LOG"; fail "archive failed (full log: $LOG)"; }
+# The archive adds Sparkle's pin to this tracked file; the guard above proved it clean.
+git checkout -- BarkKit/Package.resolved
 bold "archived"
 
 step "Export with Developer ID"
@@ -229,7 +255,7 @@ step "Sparkle-sign"
 ZIP="build/Bark-${VERSION}.zip"
 rm -f "$ZIP"
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-SIGN_UPDATE=$(find build/SourcePackages/artifacts -type f -name sign_update 2>/dev/null | head -1)
+SIGN_UPDATE=$(find build/SourcePackages/artifacts -type f -path '*/bin/sign_update' 2>/dev/null | head -1)
 [ -n "$SIGN_UPDATE" ] || fail "sign_update not found under build/SourcePackages (did the archive resolve packages?)"
 ED_LINE=$("$SIGN_UPDATE" "$ZIP")
 bold "$ED_LINE"
@@ -271,21 +297,26 @@ EOF
   exit 0
 fi
 
+[ -n "$NOTES" ] || NOTES="Bark ${VERSION} - signed and notarized (Developer ID).
+
+**Install:** download \`Bark-${VERSION}.dmg\`, drag Bark to Applications, open. Existing installs update from the menu bar instead."
+
 step "Publish: commit release to main"
 git add project.yml distribution/appcast.xml
 git commit -m "Release ${VERSION}"
-trap 'printf "\033[1;31mPUBLISH INCOMPLETE:\033[0m the release commit exists (check origin/main, the GH release, and gh-pages to see how far it got). Finish the remaining steps manually per distribution/README.md.\n" >&2' ERR
+STAGED=0
+PUB_STEP=1
+trap 'fail "publish step failed"' ERR
 git push origin main
 bold "pushed release commit"
 
 step "Publish: GitHub Release"
-[ -n "$NOTES" ] || NOTES="Bark ${VERSION} - signed and notarized (Developer ID).
-
-**Install:** download \`Bark-${VERSION}.dmg\`, drag Bark to Applications, open. Existing installs update from the menu bar instead."
+PUB_STEP=2
 gh release create "v${VERSION}" "$DMG" "$ZIP" --repo "$REPO" --title "Bark ${VERSION}" --notes "$NOTES"
 bold "release v${VERSION} live"
 
 step "Publish: appcast to gh-pages"
+PUB_STEP=3
 WT="build/ghpages-wt"
 rm -rf "$WT"
 git worktree prune
@@ -303,6 +334,7 @@ touch "$WT/.nojekyll"
 git -C "$WT" add appcast.xml .nojekyll
 git -C "$WT" commit -m "appcast: Bark ${VERSION}" >/dev/null
 git -C "$WT" push origin HEAD:refs/heads/gh-pages
+PUB_STEP=4
 git worktree remove --force "$WT"
 gh api "repos/${REPO}/pages" >/dev/null 2>&1 || \
   gh api "repos/${REPO}/pages" -X POST -f "source[branch]=gh-pages" -f "source[path]=/" >/dev/null
