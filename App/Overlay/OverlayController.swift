@@ -102,16 +102,18 @@ final class OverlayController {
     }
 
     private func reveal() {
+        // Placed only when picked: show runs again on every update while a dictation waits.
+        let picked = surface == nil
         let surface = surface ?? (settings.notchIslandEnabled ? NotchGeometry.forPointerScreen().map(Surface.island) : nil) ?? .pill
         self.surface = surface
         let panel: NSPanel
         switch surface {
         case .pill:
             panel = pillPanel
-            placePill()
+            if picked { placePill() }
         case .island(let notch):
             panel = islandPanel
-            placeIsland(notch)
+            if picked { placeIsland(notch) }
         }
         if let visible, visible !== panel { visible.orderOut(nil) }
         visible = panel
