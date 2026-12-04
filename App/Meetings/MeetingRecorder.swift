@@ -44,6 +44,8 @@ final class MeetingRecorder {
     private var warnedTapSilent = false
     private var warnedDeadMic = false
     private var warnedDisk = false
+    /// The mic has delivered since capture started, so a later .noCallbacks is a mic that stopped, not a slow start.
+    private var micHeard = false
     private var quitting = false
     private var calendarLookup: Task<Void, Never>?
     /// A meeting started early finds its event on a later try.
@@ -242,6 +244,7 @@ final class MeetingRecorder {
         guard let session else { return }
         let paired = paired
         self.capture = capture
+        micHeard = false
         consumer = Task { [weak self] in
             for await event in events {
                 await self?.handle(event, session: session, paired: paired)
@@ -286,16 +289,33 @@ final class MeetingRecorder {
             say(PanelMessage(title: "No call audio",
                              detail: "Allow Bark to record system audio in System Settings.",
                              action: ("Open System Settings", { SystemSettings.open(.systemAudio) })))
+        case .micHealth(.ok):
+            micHeard = true
+        case .micHealth(.noCallbacks) where micHeard:
+            micHeard = false
+            // Paired, BlockAligner already marks this gap and pads the mic with silence.
+            if !paired {
+                do {
+                    try await session.markGap(reason: "microphone stopped delivering audio")
+                } catch {
+                    log.error("Gap not recorded: \(String(describing: error), privacy: .public)")
+                }
+            }
+            warnDeadMic()
         case .micHealth(.silent):
-            guard !warnedDeadMic else { return }
-            warnedDeadMic = true
-            let name = settings.inputDeviceUID.flatMap { AudioInputs.device(uid: $0)?.name } ?? AudioInputs.defaultInput()?.name
-            say(PanelMessage(title: "Bark hears nothing from \(name ?? "the microphone")",
-                             detail: "Bark's microphone access may have been revoked, or the input is muted or unplugged.",
-                             action: ("Open Microphone Settings", { SystemSettings.open(.microphone) })))
+            warnDeadMic()
         case .micHealth:
             break
         }
+    }
+
+    private func warnDeadMic() {
+        guard !warnedDeadMic else { return }
+        warnedDeadMic = true
+        let name = settings.inputDeviceUID.flatMap { AudioInputs.device(uid: $0)?.name } ?? AudioInputs.defaultInput()?.name
+        say(PanelMessage(title: "Bark hears nothing from \(name ?? "the microphone")",
+                         detail: "Bark's microphone access may have been revoked, or the input is muted or unplugged.",
+                         action: ("Open Microphone Settings", { SystemSettings.open(.microphone) })))
     }
 
     private static func captureMode(_ plan: MeetingCapturePlan) -> CallCapture.Mode {
