@@ -7,6 +7,12 @@ struct BarkApp: App {
 
     var body: some Scene {
         Settings { EmptyView() }
+            .commands {
+                CommandGroup(replacing: .appSettings) {
+                    Button("Settings…") { SettingsWindowController.shared.present() }
+                        .keyboardShortcut(",")
+                }
+            }
     }
 }
 
