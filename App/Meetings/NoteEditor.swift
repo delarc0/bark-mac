@@ -107,6 +107,8 @@ struct NoteEditor: NSViewRepresentable {
 
 final class NoteTextView: NSTextView {
     var onEdit: ((NoteMarkup.Edit) -> Void)?
+    /// The text's lines as last styled, read by the layout delegate for each paragraph.
+    var lines: [NoteMarkup.Line] = []
 
     func configure() {
         isRichText = false
@@ -214,15 +216,16 @@ private enum NoteStyler {
     static let bodyFont = NSFont.systemFont(ofSize: NSFont.systemFontSize)
     static let collapsedFont = NSFont.systemFont(ofSize: 0.1)
 
-    static func style(_ view: NSTextView) {
+    static func style(_ view: NoteTextView) {
         guard let storage = view.textStorage else { return }
+        view.lines = NoteMarkup.lines(in: view.string)
         let bodyParagraph = paragraphStyle()
         storage.beginEditing()
         if storage.length > 0 {
             storage.setAttributes([.font: bodyFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: bodyParagraph],
                                   range: NSRange(location: 0, length: storage.length))
         }
-        for line in NoteMarkup.lines(in: view.string) {
+        for line in view.lines {
             switch line.kind {
             case .body:
                 break

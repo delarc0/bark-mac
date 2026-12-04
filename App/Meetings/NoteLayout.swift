@@ -13,7 +13,7 @@ final class NoteLayoutDelegate: NSObject, @preconcurrency NSTextLayoutManagerDel
         }
         let offset = content.offset(from: content.documentRange.location, to: location)
         guard offset != NSNotFound,
-              let line = NoteMarkup.lines(in: textView.string).first(where: {
+              let line = textView.lines.first(where: {
                   offset >= $0.range.location && offset < max($0.range.upperBound, $0.range.location + 1)
               }) else {
             return NSTextLayoutFragment(textElement: textElement, range: nil)
