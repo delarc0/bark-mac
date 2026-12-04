@@ -109,6 +109,8 @@ final class Models {
                         let fraction = (Double(index) + Double(done) / Double(max(total, 1))) / Double(manifests.count)
                         Task { @MainActor in if self.download != nil { self.download = fraction } }
                     }
+                    // The general model serves dictation while the Swedish one still downloads.
+                    load()
                 } catch {
                     log.error("Download of \(manifest.id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
                     downloadError = String(describing: error)
