@@ -47,6 +47,8 @@ final class MeetingRecorder {
     /// The mic has delivered since capture started, so a later .noCallbacks is a mic that stopped, not a slow start.
     private var micHeard = false
     private var quitting = false
+    /// Automatic picked mic only because no call was running: a call that starts is offered.
+    private var automaticMicOnly = false
     private var calendarLookup: Task<Void, Never>?
     /// A meeting started early finds its event on a later try.
     static let calendarRetries: [TimeInterval] = [0, 120, 360]
@@ -66,6 +68,12 @@ final class MeetingRecorder {
 
     var meetingID: UUID? { session?.id }
 
+    /// Recording an automatic mic-only meeting, which a call that starts can take over.
+    var waitsForCall: Bool {
+        guard case .recording = state else { return false }
+        return automaticMicOnly
+    }
+
     /// What Start would record right now: a detected call unless the user picked otherwise.
     func upcomingPlan() -> MeetingCapturePlan {
         .plan(nextMode, processes: AudioApps.running(), appName: AudioApps.localizedName(forPID:))
@@ -80,6 +88,7 @@ final class MeetingRecorder {
         let plan = callApp.flatMap { offered.isEmpty ? nil : MeetingCapturePlan.app($0, pids: offered) }
             ?? .plan(nextMode, processes: processes, appName: AudioApps.localizedName(forPID:))
         let language = settings.nextMeetingLanguage
+        automaticMicOnly = callApp == nil && nextMode == .automatic && plan == .microphone
         state = .starting
         serially { await self.begin(plan, language: language) }
     }
